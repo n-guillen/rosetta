@@ -1,0 +1,44 @@
+use sqlparser::ast::{Statement, visit_relations};
+use std::ops::ControlFlow;
+
+use crate::interpret::remote_tables::REMOTE_TABLES;
+
+#[derive(Debug)]
+pub enum Modality {
+    Local,
+    Remote,
+    Hybrid,
+    Unknown,
+}
+
+pub fn evaluate_query_modality(query: &Vec<Statement>) -> Modality {
+    let mut all_tables = vec![];
+    let _ = visit_relations(query, |table| {
+        // Find the table's actual name (excludes multi-identifiers).
+        let true_table_name = table.0.last().unwrap();
+
+        all_tables.push(format!("{}", true_table_name));
+        ControlFlow::<()>::Continue(())
+    });
+
+    // Determine modality based on remote tables vs. total tables.
+    let total_tables_count = all_tables.len();
+    let mut remote_tables_found = 0;
+
+    for table in all_tables.iter_mut() {
+        // Checking if the true table name is exactly the same as our remote tables
+        if REMOTE_TABLES.iter().any(|&t| table.to_lowercase() == t.to_lowercase()) {
+            remote_tables_found += 1;
+        }
+    }
+
+    if remote_tables_found == total_tables_count {
+        Modality::Remote
+    } else if remote_tables_found < total_tables_count && remote_tables_found > 0 {
+        Modality::Hybrid
+    } else if remote_tables_found == 0 {
+        Modality::Local
+    } else {
+        Modality::Unknown
+    }
+}
