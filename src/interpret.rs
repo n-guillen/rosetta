@@ -84,7 +84,7 @@ pub fn interpret(input: &str) -> Option<String> {
     if projects_wildcard && multi_select { return None; }
     
     // Begin looping though each table in the FROM and possible JOINs
-    // to distill into an OPENQUERY().
+    // to purify into an OPENQUERY().
     if let Query(query) = &mut original_ast[0] {
         if let Select(select) = &mut *query.body {
 
@@ -96,7 +96,7 @@ pub fn interpret(input: &str) -> Option<String> {
                 let table_modality = evaluate_table_modality(&table.relation);
                 if !matches!(table_modality, Modality::Remote) {continue;}
                 
-                let mut distilled_select = empty_select();
+                let mut remote_select = empty_select();
                 
                 // Capture the current alias of the table we're on...
                 let current_alias = if let TableFactor::Table {alias, ..} = &table.relation {
@@ -115,35 +115,39 @@ pub fn interpret(input: &str) -> Option<String> {
                     if let UnnamedExpr(CompoundIdentifier(compound_identifier)) = projection {
                         
                         // If the projection comes from the same alias as our table
-                        // push it into the distilled select.
+                        // push it into the remote select.
                         if compound_identifier[0].to_string() == current_alias {
-                            distilled_select.projection.push(projection.clone());
+                            remote_select.projection.push(projection.clone());
                         }
                     
                     // Wildcards are also allowed to be collected if this query isn't multi-select.
                     } else if let Wildcard(..) | QualifiedWildcard(..) = projection && !multi_select {
-                        distilled_select.projection.push(projection.clone());
+                        remote_select.projection.push(projection.clone());
                     }
                 }
                 
-                // Take the original table and distill it to only contain
-                // remote tables inside the JOINs.
-                let mut distilled_table = table.clone();
-                distilled_table.joins = vec![];
+                // Create the remote table and link any JOINs.
+                let mut remote_table = table.clone();
+                remote_table.joins = vec![];
 
+                // The linking process will determine which JOINs
+                // from the original query will be (re)moved into
+                // the remote table query.
                 table.joins.retain(|j| {
+                    
+                   // It isn't the most robust, any remote table will be included.
                    if matches!(evaluate_table_modality(&j.relation), Modality::Remote) {
-                       distilled_table.joins.push(j.clone());
+                       remote_table.joins.push(j.clone());
                        false
                    } else {
                        true
                    }
                 });
-                distilled_select.from.push(distilled_table);
+                remote_select.from.push(remote_table);
 
                 // Purifying the original table into the OPENQUERY().
                 if let TableFactor::Table {name, args, ..} = &mut table.relation {
-                    purify_table(name, args, distilled_select.to_string()).ok()?;
+                    purify_table(name, args, remote_select.to_string()).ok()?;
                 }
                 
             } 
