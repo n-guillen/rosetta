@@ -11,7 +11,10 @@ use sqlparser::tokenizer::Span;
 
 pub mod modality;
 pub mod remote_tables;
+pub mod distill;
+
 use crate::interpret::modality::{Modality, evaluate_query_modality, evaluate_table_modality};
+use crate::interpret::distill::{empty_select, purify_table};
 
 // Chunks the input text and interprets per-chunk.
 pub fn chunk_and_interpret(input: String) -> String {
@@ -96,40 +99,7 @@ pub fn interpret(input: &str) -> Option<String> {
                 let table_modality = evaluate_table_modality(&table.relation);
                 if !matches!(table_modality, Modality::Remote) {continue;}
                 
-                let mut distilled_select = sqlparser::ast::Select {
-                    select_token: AttachedToken(TokenWithSpan {
-                        token: Token::Word(Word {
-                            value: "SELECT".to_string(),
-                            quote_style: None,
-                            keyword: sqlparser::keywords::Keyword::SELECT,
-                        }),
-                        span: Span::empty(),
-                    }),
-                    optimizer_hints: vec![],
-                    distinct: None,
-                    select_modifiers: None,
-                    top: None,
-                    top_before_distinct: false,
-                    projection: vec![], // This will be populated.
-                    exclude: None,
-                    into: None,
-                    from: vec![], // This will be populated.
-                    lateral_views: vec![],
-                    prewhere: None,
-                    selection: None,
-                    connect_by: vec![],
-                    group_by: Expressions(vec![], vec![]),
-                    cluster_by: vec![],
-                    distribute_by: vec![],
-                    sort_by: vec![],
-                    having: None,
-                    named_window: vec![],
-                    qualify: None,
-                    window_before_qualify: false,
-                    value_table_mode: None,
-                    flavor: Standard,
-                };
-                
+                let mut distilled_select = empty_select();
                 
                 // Capture the current alias of the table we're on...
                 let current_alias = if let TableFactor::Table {alias, ..} = &table.relation {
@@ -174,41 +144,9 @@ pub fn interpret(input: &str) -> Option<String> {
                 });
                 distilled_select.from.push(distilled_table);
 
-                // Distilling the original table into the OPENQUERY().
+                // Purifying the original table into the OPENQUERY().
                 if let TableFactor::Table {name, args, ..} = &mut table.relation {
-                    // Changing the table into OPENQUERY
-                    let oq_ident = Ident {
-                        value: String::from("OPENQUERY"),
-                        quote_style: None,
-                        span: Span::empty()
-                    };
-                    let oq_objectnamepart = ObjectNamePart::Identifier(oq_ident);
-                    let oq_objectname = ObjectName (vec![oq_objectnamepart]);
-                    *name = oq_objectname;
-                    
-                    // Creating the "[ELEMENTS-READ-ONLY]", and empty "" query arguments.
-                    let oq_valuewithspan_servername = ValueWithSpan {
-                        value: Value::Number(String::from("[ELEMENTS-READ-ONLY]"), false),
-                        span: Span::empty(),
-                    };
-                    let oq_expr_servername = Expr::Value(oq_valuewithspan_servername);
-                    let oq_functionargexpr_servername = FunctionArgExpr::Expr(oq_expr_servername);
-                    let oq_functionarg_servername = FunctionArg::Unnamed(oq_functionargexpr_servername);
-                    
-                    let oq_valuewithspan_query = ValueWithSpan {
-                        value: Value::SingleQuotedString(distilled_select.to_string()),
-                        span: Span::empty(),
-                    };
-                    let oq_expr_query = Expr::Value(oq_valuewithspan_query);
-                    let oq_functionargexpr_query = FunctionArgExpr::Expr(oq_expr_query);
-                    let oq_functionarg_query = FunctionArg::Unnamed(oq_functionargexpr_query);
-                    
-                    let oq_tablefunctionargs = TableFunctionArgs {
-                        args: vec![oq_functionarg_servername, oq_functionarg_query],
-                        settings: None,
-                    };
-                    *args = Some(oq_tablefunctionargs);
-
+                    purify_table(name, args, distilled_select.to_string()).ok()?;
                 }
                 
             } 
