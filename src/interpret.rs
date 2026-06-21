@@ -171,6 +171,10 @@ pub fn interpret(input: &str) -> Option<String> {
                         if compound_identifier[0].to_string() == current_alias {
                             distilled_select.projection.push(projection.clone());
                         }
+                    
+                    // Wildcards are also allowed to be collected if this query isn't multi-select.
+                    } else if let Wildcard(..) | QualifiedWildcard(..) = projection && !multi_select {
+                        distilled_select.projection.push(projection.clone());
                     }
                 }
                 
