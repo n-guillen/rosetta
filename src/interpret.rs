@@ -55,9 +55,8 @@ pub fn chunk_and_interpret(input: String) -> String {
 
 // Main interpreting functionality.
 pub fn interpret(input: &str) -> Option<String> {
-    let dialect = GenericDialect {};
-    let mut original_ast = Parser::parse_sql(&dialect, input).ok()?;
-
+    // Create an AST for the original input
+    let mut original_ast = Parser::parse_sql(&GenericDialect {}, input).ok()?;
     let query_modality: Modality = evaluate_query_modality(&original_ast);
     dbg!(&query_modality);
     
@@ -66,25 +65,16 @@ pub fn interpret(input: &str) -> Option<String> {
         return None;
     }
 
-    // Interpretting logic begins here. (Only of remote modality, hybrid is unstable).
-    //
-    // 1.) Determine if the query is a multi-select or not.
+    // Determine if the query is a multi-select or not.
     let mut multi_select = false;
-    let mut original_select_into: Option<SelectInto> = None;
-
     if let Query(query) = &mut original_ast[0] {
         if let Select(select) = &mut *query.body {
-            // Capture the query's INSERT INTO value then remove it, it will be used
-            // in the final distilled result.
-            // original_select_into = select.into.clone();
-            // select.into = None;
 
             // If the FROM vector is greater than one before checking for JOINs
             // then set multi_select to true.
             if select.from.len() > 1 {
                 multi_select = true;
             } else {
-                
                 // Else if there is only one FROM, check the JOINs to determine
                 // if anything is being joined or not.
                 if select.from[0].joins.len() > 0 {
@@ -95,8 +85,7 @@ pub fn interpret(input: &str) -> Option<String> {
     }
     dbg!(multi_select);
     
-    // 2.) Determine whether the query is using any wildcard projections
-    //     and return from an invalid interpretation if so and uses multi-select.
+    // Determine whether the query is using any wildcard projections.
     let mut projects_wildcard = false;
     if let Query(query) = &original_ast[0] {
         if let Select(select) = &*query.body {
@@ -108,11 +97,10 @@ pub fn interpret(input: &str) -> Option<String> {
         }
     }
     dbg!(projects_wildcard);
+    
     // If the original query is using a wildcard (*) with multiple tables
     // being selected from, we can't guarentee saftey due to ambiguous columns.
-    if projects_wildcard && multi_select {
-        return None;
-    }
+    if projects_wildcard && multi_select { return None; }
     
     // Begin looping though each table in the FROM and possible JOINs
     // to distill into an OPENQUERY().
@@ -243,37 +231,5 @@ pub fn interpret(input: &str) -> Option<String> {
         }
     }
     
-    // 3.) Place the entire remote query safely into an OPENQUERY() and fix the
-    //     remote server name parsing.
-    let mut distilled = Parser::parse_sql(&dialect, "SELECT * FROM OPENQUERY([ELEMENTS-READ], '')").ok()?;
-    let _ = visit_expressions_mut(&mut distilled, |expr| {
-
-        // Find the "[ELEMENTS-READ]" parsed object and remake it properly. (It parses weird).
-        if let sqlparser::ast::Expr::Array(elements) = expr {
-            let value = sqlparser::ast::Value::Number("ELEMENTS-READ".to_string(), false);
-            let value_with_span = value.with_empty_span();
-            let fixed_expression = sqlparser::ast::Expr::Value(value_with_span);
-            
-            *elements = sqlparser::ast::Array {elem: vec![fixed_expression], named: false};            
-        }
-
-        // Place the entire remote query into the OPENQUERY() function argument as a string.
-        if let sqlparser::ast::Expr::Value(value_with_span) = expr {
-            if let SingleQuotedString(string) = &mut value_with_span.value {
-                *string = original_ast[0].to_string().replace("'", "''");
-            }
-        }
-        
-        ControlFlow::<()>::Continue(())
-    });
-    
-    // 4.) Set the distilled query to contain the same INSERT INTO as the original query.
-    if let Query(query) = &mut distilled[0] {
-        if let Select(select) = &mut *query.body {
-            select.into = original_select_into;
-        }
-    }
-    
-    // println!("{:#?}", &openquery_template[0]);
     Some(original_ast[0].to_string())
 }
