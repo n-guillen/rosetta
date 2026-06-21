@@ -42,3 +42,17 @@ pub fn evaluate_query_modality(query: &Vec<Statement>) -> Modality {
         Modality::Unknown
     }
 }
+
+pub fn evaluate_table_modality(table: &sqlparser::ast::TableFactor) -> Modality {
+    if let sqlparser::ast::TableFactor::Table { name, .. } = table {
+        let true_table_name = name.0.last().unwrap().to_string();
+
+        if REMOTE_TABLES.iter().any(|&t| true_table_name.to_lowercase() == t.to_lowercase()) {
+            Modality::Remote
+        } else {
+            Modality::Local
+        }
+    } else {
+        Modality::Unknown
+    }
+}
