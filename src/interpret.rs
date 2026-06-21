@@ -1,13 +1,10 @@
 use sqlparser::parser::Parser;
 use sqlparser::dialect::GenericDialect;
-use sqlparser::ast::{FunctionArg, FunctionArgExpr, Ident, ObjectName, ObjectNamePart};
-use sqlparser::ast::{Expr, Expr::CompoundIdentifier};
+use sqlparser::ast::Expr::CompoundIdentifier;
 use sqlparser::ast::SelectItem::{QualifiedWildcard, UnnamedExpr, Wildcard};
 use sqlparser::ast::SetExpr::Select;
 use sqlparser::ast::Statement::Query;
-use sqlparser::ast::{TableFactor, TableFunctionArgs};
-use sqlparser::ast::{Value, ValueWithSpan};
-use sqlparser::tokenizer::Span;
+use sqlparser::ast::{TableFactor};
 
 pub mod modality;
 pub mod remote_tables;
