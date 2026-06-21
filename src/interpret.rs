@@ -56,9 +56,9 @@ pub fn chunk_and_interpret(input: String) -> String {
 // Main interpreting functionality.
 pub fn interpret(input: &str) -> Option<String> {
     let dialect = GenericDialect {};
-    let mut ast = Parser::parse_sql(&dialect, input).ok()?;
+    let mut original_ast = Parser::parse_sql(&dialect, input).ok()?;
 
-    let query_modality: Modality = evaluate_query_modality(&ast);
+    let query_modality: Modality = evaluate_query_modality(&original_ast);
     dbg!(&query_modality);
     
     // Escape interpretting if query is either completely local, unknown, or ignored.
@@ -72,7 +72,7 @@ pub fn interpret(input: &str) -> Option<String> {
     let mut multi_select = false;
     let mut original_select_into: Option<SelectInto> = None;
 
-    if let Query(query) = &mut ast[0] {
+    if let Query(query) = &mut original_ast[0] {
         if let Select(select) = &mut *query.body {
             // Capture the query's INSERT INTO value then remove it, it will be used
             // in the final distilled result.
@@ -98,7 +98,7 @@ pub fn interpret(input: &str) -> Option<String> {
     // 2.) Determine whether the query is using any wildcard projections
     //     and return from an invalid interpretation if so and uses multi-select.
     let mut projects_wildcard = false;
-    if let Query(query) = &ast[0] {
+    if let Query(query) = &original_ast[0] {
         if let Select(select) = &*query.body {
             for column in &select.projection {
                 if let Wildcard(..) | QualifiedWildcard(..) = column {
@@ -116,7 +116,7 @@ pub fn interpret(input: &str) -> Option<String> {
     
     // Begin looping though each table in the FROM and possible JOINs
     // to distill into an OPENQUERY().
-    if let Query(query) = &mut ast[0] {
+    if let Query(query) = &mut original_ast[0] {
         if let Select(select) = &mut *query.body {
 
             // Iterate through each table in the FROM and evaluate
@@ -260,7 +260,7 @@ pub fn interpret(input: &str) -> Option<String> {
         // Place the entire remote query into the OPENQUERY() function argument as a string.
         if let sqlparser::ast::Expr::Value(value_with_span) = expr {
             if let SingleQuotedString(string) = &mut value_with_span.value {
-                *string = ast[0].to_string().replace("'", "''");
+                *string = original_ast[0].to_string().replace("'", "''");
             }
         }
         
@@ -275,5 +275,5 @@ pub fn interpret(input: &str) -> Option<String> {
     }
     
     // println!("{:#?}", &openquery_template[0]);
-    Some(ast[0].to_string())
+    Some(original_ast[0].to_string())
 }
