@@ -31,7 +31,7 @@ pub fn chunk_and_interpret(input: String) -> String {
         }
     }
     
-    interpreted_chunks.join(";\n")
+    interpreted_chunks.join("\n\n")
 }
 
 // Main interpreting functionality.
