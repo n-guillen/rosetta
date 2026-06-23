@@ -1,9 +1,9 @@
 use sqlparser::parser::Parser;
 use sqlparser::dialect::GenericDialect;
 use sqlparser::ast::Expr::CompoundIdentifier;
-use sqlparser::ast::SelectItem::{QualifiedWildcard, UnnamedExpr, Wildcard};
+use sqlparser::ast::SelectItem::{self, QualifiedWildcard, UnnamedExpr, Wildcard};
 use sqlparser::ast::SetExpr::Select;
-use sqlparser::ast::Statement::Query;
+use sqlparser::ast::Statement::{self, Query};
 use sqlparser::ast::{TableFactor};
 
 pub mod modality;
@@ -66,61 +66,53 @@ pub fn interpret(input: &str) -> Option<String> {
                 
                 // If the table isn't of remote modality, continue.
                 let table_modality = evaluate_table_modality(&table.relation);
-                if !matches!(table_modality, Modality::Remote) {continue;}
-                
-                let mut remote_select = empty_select();
-                
-                // Capture the current alias of the table we're on...
-                let current_alias = if let TableFactor::Table {alias, ..} = &table.relation {
-                    match alias {
-                        Some(a) => a.name.to_string(),
-                        None => "".to_string(),
-                    }
-                } else {"".to_string()};
-                dbg!(&current_alias);
-                
-                // Iterate through all of the projections in the original query
-                // and collect the ones who belong to this table.
-                for projection in &select.projection {
+                if matches!(table_modality, Modality::Remote) {
+                    let mut remote_select = empty_select();
                     
-                    // Currently only handling compound identifiers (Ex. alias.column_name)
-                    if let UnnamedExpr(CompoundIdentifier(compound_identifier)) = projection {
-                        
-                        // If the projection comes from the same alias as our table
-                        // push it into the remote select.
-                        if compound_identifier[0].to_string() == current_alias {
-                            remote_select.projection.push(projection.clone());
+                    // Capture the current alias of the table we're on.
+                    let current_alias = table_alias(&table.relation);
+                    
+                    // Collect all of the projections in the original select
+                    // statement to populate the remote select with.
+                    let collected_projections = collect_projections(&select.projection, current_alias, multi_select);
+                    remote_select.projection.extend(collected_projections);
+                    
+                    // Create the remote table and link any JOINs.
+                    let mut remote_table = table.clone();
+                    remote_table.joins = vec![];
+    
+                    // The linking process will determine which JOINs
+                    // from the original query will be (re)moved into
+                    // the remote table query.
+                    table.joins.retain(|j| {
+                        // It isn't the most robust, any remote table will be included.
+                        if matches!(evaluate_table_modality(&j.relation), Modality::Remote) {
+                            
+                            // Any JOIN we're including must contain the projections
+                            // used in the original select statement.
+                            let join_alias = table_alias(&j.relation);
+                            let collected_projections = collect_projections(&select.projection, join_alias, multi_select);
+
+                            remote_select.projection.extend(collected_projections);
+                            remote_table.joins.push(j.clone());
+
+                            false // Remove the join.
+                        } else {
+                            true  // Keep the join.
                         }
-                    
-                    // Wildcards are also allowed to be collected if this query isn't multi-select.
-                    } else if let Wildcard(..) | QualifiedWildcard(..) = projection && !multi_select {
-                        remote_select.projection.push(projection.clone());
+                    });
+                    remote_select.from.push(remote_table);
+    
+                    // Purifying the original table into the OPENQUERY().
+                    if let TableFactor::Table {name, args, ..} = &mut table.relation {
+                        purify_table(name, args, remote_select.to_string()).ok()?;
                     }
+
+                // Else the table isn't remote, so begin evaluating the potential JOINs.
+                } else {
+
                 }
                 
-                // Create the remote table and link any JOINs.
-                let mut remote_table = table.clone();
-                remote_table.joins = vec![];
-
-                // The linking process will determine which JOINs
-                // from the original query will be (re)moved into
-                // the remote table query.
-                table.joins.retain(|j| {
-                    
-                   // It isn't the most robust, any remote table will be included.
-                   if matches!(evaluate_table_modality(&j.relation), Modality::Remote) {
-                       remote_table.joins.push(j.clone());
-                       false
-                   } else {
-                       true
-                   }
-                });
-                remote_select.from.push(remote_table);
-
-                // Purifying the original table into the OPENQUERY().
-                if let TableFactor::Table {name, args, ..} = &mut table.relation {
-                    purify_table(name, args, remote_select.to_string()).ok()?;
-                }
                 
             } 
             
@@ -200,4 +192,36 @@ pub fn uses_wildcard_projection(query: &Statement) -> bool {
     }
     
     projects_wildcard
+}
+
+pub fn table_alias(table: &TableFactor) -> Option<String> {
+    match table {
+        TableFactor::Table {alias, ..} => Some(alias.clone()?.name.to_string()),
+        _ => None,
+    }
+}
+
+pub fn collect_projections(projections: &Vec<SelectItem>, target_alias: Option<String>, multi_select: bool) -> Vec<SelectItem> {
+    // Iterate through all of the projections in the original query
+    // and collect the ones who match the target alias.
+    let mut collected: Vec<SelectItem> = vec![];
+    for projection in projections {
+
+        // Handling compound identifiers (Ex. alias.column_name)
+        if let UnnamedExpr(CompoundIdentifier(compound_identifier)) = projection {
+            
+            // If the projection comes from the same alias as our table
+            // push it into the remote select.
+            if Some(compound_identifier[0].to_string()) == target_alias {
+                collected.push(projection.clone());
+            }
+        
+        // If the query isn't multi-select allow any identifier.
+        // (since technically this is the only table in the query.)
+        } else if !multi_select {
+            collected.push(projection.clone());
+        }
+    }
+    
+    collected
 }
