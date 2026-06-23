@@ -47,41 +47,13 @@ pub fn interpret(input: &str) -> Option<String> {
     }
 
     // Determine if the query is a multi-select or not.
-    let mut multi_select = false;
-    if let Query(query) = &mut original_ast[0] {
-        if let Select(select) = &mut *query.body {
+    let multi_select      = is_multi_select(&original_ast[0]);          dbg!(multi_select);
+    let uses_aliases      = uses_complete_aliases(&original_ast[0]);    dbg!(uses_aliases);
+    let projects_wildcard = uses_wildcard_projection(&original_ast[0]); dbg!(projects_wildcard);
 
-            // If the FROM vector is greater than one before checking for JOINs
-            // then set multi_select to true.
-            if select.from.len() > 1 {
-                multi_select = true;
-            } else {
-                // Else if there is only one FROM, check the JOINs to determine
-                // if anything is being joined or not.
-                if select.from[0].joins.len() > 0 {
-                    multi_select = true;
-                }
-            }
-        }
-    }
-    dbg!(multi_select);
-    
-    // Determine whether the query is using any wildcard projections.
-    let mut projects_wildcard = false;
-    if let Query(query) = &original_ast[0] {
-        if let Select(select) = &*query.body {
-            for column in &select.projection {
-                if let Wildcard(..) | QualifiedWildcard(..) = column {
-                    projects_wildcard = true;        
-                }
-            }
-        }
-    }
-    dbg!(projects_wildcard);
-    
-    // If the original query is using a wildcard (*) with multiple tables
-    // being selected from, we can't guarentee saftey due to ambiguous columns.
-    if projects_wildcard && multi_select { return None; }
+    // If the query isn't using complete aliases or it is using a wildcard (*)
+    // while being multi-select, we can't guarentee saftey and have to return.
+    if (!uses_aliases | projects_wildcard) && multi_select { return None; }
     
     // Begin looping though each table in the FROM and possible JOINs
     // to purify into an OPENQUERY().
@@ -156,4 +128,76 @@ pub fn interpret(input: &str) -> Option<String> {
     }
     
     Some(original_ast[0].to_string())
+}
+
+pub fn is_multi_select(query: &Statement) -> bool {
+    let mut multi_select = false;
+
+    if let Query(query) = query {
+        if let Select(select) = &*query.body {
+
+            // If the FROM vector is greater than one before checking for JOINs
+            // then set multi_select to true.
+            if select.from.len() > 1 {
+                multi_select = true;
+            } else {
+                // Else if there is only one FROM, check the JOINs to determine
+                // if anything is being joined or not.
+                if select.from[0].joins.len() > 0 {
+                    multi_select = true;
+                }
+            }
+        }
+    }
+
+    multi_select
+}
+
+pub fn uses_complete_aliases(query: &Statement) -> bool {
+    let mut uses_complete_aliases = true;
+
+    if let Query(query) = query{
+        if let Select(select) = &*query.body {
+
+            // By default use_aliases is set to true, so if any
+            // tables or JOINs are found without an alias it will
+            // be set to false.
+            for table in &select.from {
+                if let TableFactor::Table {alias, ..} = &table.relation {
+                    if *alias == None {
+                        uses_complete_aliases = false;
+                    }                    
+                }
+                
+                // Iterate through the JOINs.
+                for join in &table.joins {
+                    if let TableFactor::Table {alias, ..} = &join.relation {
+                        if *alias == None {
+                            uses_complete_aliases = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    uses_complete_aliases
+}
+
+pub fn uses_wildcard_projection(query: &Statement) -> bool {
+    let mut projects_wildcard = false;
+
+    // Iterate through the projected columns
+    // and determine if a wildcard is being used.
+    if let Query(query) = query {
+        if let Select(select) = &*query.body {
+            for column in &select.projection {
+                if let Wildcard(..) | QualifiedWildcard(..) = column {
+                    projects_wildcard = true;        
+                }
+            }
+        }
+    }
+    
+    projects_wildcard
 }
