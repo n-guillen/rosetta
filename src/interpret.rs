@@ -119,7 +119,8 @@ pub fn interpret(input: &str) -> Option<String> {
         }
     }
     
-    Some(original_ast[0].to_string())
+    // Pretty printing the SQL format.
+    Some(format!("{:#}", original_ast[0]))
 }
 
 pub fn is_multi_select(query: &Statement) -> bool {
