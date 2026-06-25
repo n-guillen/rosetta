@@ -4,7 +4,7 @@ use sqlparser::ast::Expr::CompoundIdentifier;
 use sqlparser::ast::SelectItem::{self, QualifiedWildcard, UnnamedExpr, Wildcard};
 use sqlparser::ast::SetExpr::Select;
 use sqlparser::ast::Statement::{self, Query};
-use sqlparser::ast::{TableFactor};
+use sqlparser::ast::{Join, TableFactor, TableWithJoins};
 
 pub mod modality;
 pub mod remote_tables;
@@ -59,61 +59,117 @@ pub fn interpret(input: &str) -> Option<String> {
     // to purify into an OPENQUERY().
     if let Query(query) = &mut original_ast[0] {
         if let Select(select) = &mut *query.body {
+            
+            // 1.) Start collecting information on which tables to
+            //     purify and how.
+            let mut purify_pass: Vec<(usize, bool, Vec<usize>, sqlparser::ast::Select)> = vec![]; // from index, include relation, joins index to include, remote select to populate
+            for (i, from) in select.from.iter().enumerate() {
 
-            // Iterate through each table in the FROM and evaluate
-            // the table's modality.
-            for table in select.from.iter_mut() {
+                // Determine if we include the from relation or not 
+                let from_modality = Modality::from_table(&from.relation);
+                let include_relation = matches!(from_modality, Modality::Remote);
                 
-                // If the table isn't of remote modality, continue.
-                let table_modality = evaluate_table_modality(&table.relation);
-                if matches!(table_modality, Modality::Remote) {
-                    let mut remote_select = empty_select();
+                // Determine if any joins should be included
+                let mut joins_to_include: Vec<usize> = vec![];
+                for (i, join) in from.joins.iter().enumerate() {
                     
-                    // Capture the current alias of the table we're on.
-                    let current_alias = table_alias(&table.relation);
-                    
-                    // Collect all of the projections in the original select
-                    // statement to populate the remote select with.
-                    let collected_projections = collect_projections(&select.projection, current_alias, multi_select);
-                    remote_select.projection.extend(collected_projections);
-                    
-                    // Create the remote table and link any JOINs.
-                    let mut remote_table = table.clone();
-                    remote_table.joins = vec![];
-    
-                    // The linking process will determine which JOINs
-                    // from the original query will be (re)moved into
-                    // the remote table query.
-                    table.joins.retain(|j| {
-                        // It isn't the most robust, any remote table will be included.
-                        if matches!(evaluate_table_modality(&j.relation), Modality::Remote) {
-                            
-                            // Any JOIN we're including must contain the projections
-                            // used in the original select statement.
-                            let join_alias = table_alias(&j.relation);
-                            let collected_projections = collect_projections(&select.projection, join_alias, multi_select);
-
-                            remote_select.projection.extend(collected_projections);
-                            remote_table.joins.push(j.clone());
-
-                            false // Remove the join.
-                        } else {
-                            true  // Keep the join.
-                        }
-                    });
-                    remote_select.from.push(remote_table);
-    
-                    // Purifying the original table into the OPENQUERY().
-                    if let TableFactor::Table {name, args, ..} = &mut table.relation {
-                        purify_table(name, args, remote_select.to_string()).ok()?;
-                    }
-
-                // Else the table isn't remote, so begin evaluating the potential JOINs.
-                } else {
-
+                    // If the join is remote, indicate it needs to be included.
+                    let join_modality = Modality::from_table(&join.relation);
+                    if matches!(join_modality, Modality::Remote) { joins_to_include.push(i); }
                 }
                 
+                // Push the collected information if there is a remote table
+                // for us to later purify.
+                // TODO: This works, and it is fine, but below when collecting
+                //       the "remote froms" rustc can't trust our first join.
+                if include_relation || joins_to_include.len() > 0 {
+                    purify_pass.push((i, include_relation, joins_to_include, empty_select()));
+                }
+            }
+            
+            // 2.) Begin creating the purifed pieces of the remote query
+            //     that will eventually be used in the created remote select.
+            for (purify_index, include_relation, joins_to_include, remote_select) in purify_pass.iter_mut().rev() {
+                let original_from = &select.from[*purify_index];
                 
+                // Since we're pushing TableWithJoins into the vector
+                // we must establish a main relation table. In this case
+                // the table could either be the original from or the first
+                // join in the list to include.
+                let (purified_relation, relation_from_join) = if *include_relation {
+                    (original_from.relation.clone(), false)
+                } else {
+                    let first_join = joins_to_include.first()?;
+                    (original_from.joins[*first_join].relation.clone(), true) // TODO: Handle this better...
+                                                                               //       Right now the compiler can't trust
+                                                                               //       that our first join exists, but we
+                                                                               //       know that we're iterating on a pass
+                                                                               //       specifically because the joins exist.
+                                                                               //       (see todo in purify pass logic...)
+                };
+
+                let mut purified_joins: Vec<Join> = vec![];
+                for (i, join_index) in joins_to_include.iter().enumerate() {
+                    // When collecting the joins to bring over, we
+                    // specifically want to skip the first join if
+                    // our purified_relation was created from
+                    // a join.
+                    if relation_from_join && i == 0 { continue; } else {
+                        purified_joins.push(original_from.joins[*join_index].clone());
+                    }
+                }
+
+                // Push the reference of the from index we're iterating on along with the purified from
+                let purified = TableWithJoins{relation: purified_relation, joins: purified_joins};
+                remote_select.from.push(purified);
+            }
+
+            // TODO: Add projections, where, group by, order by, etc... 
+
+            // 3.) Purify the table with the remote select as the argument.
+            for (from_index, include_relations, joins_to_include, remote_select) in purify_pass.iter() {
+                
+                // Capture the from indice we'll be applying the purification to.
+                let from = &mut select.from[*from_index];
+                
+                // The specific table we'll be applying the purification to.
+                // Depending on the purifaction pass the table may be the
+                // from's relation table
+                let mut table_to_purify = if *include_relations {
+                    &mut from.relation
+                
+                // Or it may be the first join's relation table.
+                } else {
+                    let first_join = joins_to_include.first()?;
+                    &mut from.joins[*first_join].relation
+                };
+
+                // Actually purify the table with the remote select as the query argument.
+                if let TableFactor::Table {name, args, ..} = &mut table_to_purify {
+                    purify_table(name, args, remote_select.to_string()).ok()?
+                }
+                
+                // Finally after purifying the table, clean up the joins that were included
+                // in reverse order to ensure index safety.
+
+                // Be aware if the remote select's from was from the original from's relation
+                // or the first join.
+                for (i, join_index) in joins_to_include.iter().enumerate().rev() {
+                    
+                    // If the original from's relation is not included
+                    // and the index of the join's were iterating is 0 (the first one)
+                    // then skip it. This clearly indicates the remote
+                    // select is using the first join as the relation.
+                    if !*include_relations && i == 0 {
+                        continue;
+
+                    // Else the join is removed (safely as we're in reverse order).
+                    } else {
+                        from.joins.remove(*join_index);
+                    }
+                }
+                
+                // TODO: Clean up where(s), group by(s), order by(s), etc...
             } 
             
         }
