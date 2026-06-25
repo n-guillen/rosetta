@@ -10,7 +10,7 @@ pub mod modality;
 pub mod remote_tables;
 pub mod distill;
 
-use crate::interpret::modality::{Modality, evaluate_query_modality, evaluate_table_modality};
+use crate::interpret::modality::{Modality};
 use crate::interpret::distill::{empty_select, purify_table};
 
 // Chunks the input text and interprets per-chunk.
@@ -38,7 +38,7 @@ pub fn chunk_and_interpret(input: String) -> String {
 pub fn interpret(input: &str) -> Option<String> {
     // Create an AST for the original input
     let mut original_ast = Parser::parse_sql(&GenericDialect {}, input).ok()?;
-    let query_modality: Modality = evaluate_query_modality(&original_ast);
+    let query_modality: Modality = Modality::from_query(&original_ast);
     dbg!(&query_modality);
     
     // Escape interpretting if query is either completely local, unknown, or ignored.
