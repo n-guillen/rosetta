@@ -8,10 +8,9 @@ use sqlparser::ast::{Join, TableFactor, TableWithJoins};
 
 pub mod modality;
 pub mod remote_tables;
-pub mod distill;
 
 use crate::interpret::modality::{Modality};
-use crate::interpret::distill::{empty_select, purify_table};
+use crate::distill::{empty_select, purify_table};
 
 // Chunks the input text and interprets per-chunk.
 pub fn chunk_and_interpret(input: String) -> String {

@@ -1,5 +1,6 @@
 use std::{fs::File, io::Read};
 pub mod interpret;
+pub mod distill;
 use crate::interpret::{chunk_and_interpret};
 
 fn main() {
