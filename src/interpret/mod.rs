@@ -11,7 +11,7 @@ pub mod remote_tables;
 
 use crate::interpret::modality::{Modality};
 use crate::distill::empty::{empty_select};
-use crate::distill::purify::{purify_table};
+use crate::distill::purify::{to_openquery};
 
 // Chunks the input text and interprets per-chunk.
 pub fn chunk_and_interpret(input: String) -> String {
@@ -147,7 +147,7 @@ pub fn interpret(input: &str) -> Option<String> {
 
                 // Actually purify the table with the remote select as the query argument.
                 if let TableFactor::Table {name, args, ..} = &mut table_to_purify {
-                    purify_table(name, args, remote_select.to_string()).ok()?
+                    to_openquery(name, args, remote_select.to_string()).ok()?
                 }
                 
                 // Finally after purifying the table, clean up the joins that were included

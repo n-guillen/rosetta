@@ -1,7 +1,7 @@
 use sqlparser::tokenizer::Span;
 use sqlparser::ast::{FunctionArg, FunctionArgExpr, Ident, ObjectName, ObjectNamePart, Value, ValueWithSpan, Expr, TableFunctionArgs};
 
-pub fn purify_table(name: &mut ObjectName, args: &mut Option<TableFunctionArgs>, remote_query: String) -> Result<(), Box<dyn std::error::Error>> {
+pub fn to_openquery(name: &mut ObjectName, args: &mut Option<TableFunctionArgs>, remote_query: String) -> Result<(), Box<dyn std::error::Error>> {
     // Changing the table into OPENQUERY
     let oq_ident = Ident {
         value: String::from("OPENQUERY"),
