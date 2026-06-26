@@ -70,20 +70,20 @@ pub fn interpret(input: &str) -> Option<String> {
                 let include_relation = matches!(from_modality, Modality::Remote);
                 
                 // Determine if any joins should be included
-                let mut joins_to_include: Vec<usize> = vec![];
+                let mut join_indices: Vec<usize> = vec![];
                 for (i, join) in from.joins.iter().enumerate() {
                     
                     // If the join is remote, indicate it needs to be included.
                     let join_modality = Modality::from_table(&join.relation);
-                    if matches!(join_modality, Modality::Remote) { joins_to_include.push(i); }
+                    if matches!(join_modality, Modality::Remote) { join_indices.push(i); }
                 }
                 
                 // Push the collected information if there is a remote table
                 // for us to later purify.
                 // TODO: This works, and it is fine, but below when collecting
                 //       the "remote froms" rustc can't trust our first join.
-                if include_relation || joins_to_include.len() > 0 {
-                    passes.push(Pass{from_index: i, include_relation, joins_to_include, remote_select: empty_select()});
+                if include_relation || join_indices.len() > 0 {
+                    passes.push(Pass{from_index: i, include_relation, join_indices, remote_select: empty_select()});
                 }
             }
             
@@ -99,7 +99,7 @@ pub fn interpret(input: &str) -> Option<String> {
                 let (purified_relation, relation_from_join) = if pass.include_relation {
                     (original_from.relation.clone(), false)
                 } else {
-                    let first_join = pass.joins_to_include.first()?;
+                    let first_join = pass.join_indices.first()?;
                     (original_from.joins[*first_join].relation.clone(), true) // TODO: Handle this better...
                                                                                //       Right now the compiler can't trust
                                                                                //       that our first join exists, but we
@@ -109,7 +109,7 @@ pub fn interpret(input: &str) -> Option<String> {
                 };
 
                 let mut purified_joins: Vec<Join> = vec![];
-                for (i, join_index) in pass.joins_to_include.iter().enumerate() {
+                for (i, join_index) in pass.join_indices.iter().enumerate() {
                     // When collecting the joins to bring over, we
                     // specifically want to skip the first join if
                     // our purified_relation was created from
@@ -141,7 +141,7 @@ pub fn interpret(input: &str) -> Option<String> {
                 // Or it may be the first join's relation table. (Removing it from
                 // the include vector due to cleaning up later).
                 } else {
-                    let first_index = pass.joins_to_include.remove(0);
+                    let first_index = pass.join_indices.remove(0);
                     &mut from.joins[first_index].relation
                 };
 
@@ -152,7 +152,7 @@ pub fn interpret(input: &str) -> Option<String> {
                 
                 // Finally after purifying the table, clean up the joins that were included
                 // in reverse order to ensure index safety.
-                for join_index in pass.joins_to_include.iter().rev() {
+                for join_index in pass.join_indices.iter().rev() {
                     from.joins.remove(*join_index);
                 }
                 

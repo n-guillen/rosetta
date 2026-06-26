@@ -4,7 +4,7 @@ use sqlparser::ast::{Expr, FunctionArg, FunctionArgExpr, Ident, ObjectName, Obje
 pub struct Pass {
     pub from_index: usize,
     pub include_relation: bool,
-    pub joins_to_include: Vec<usize>,
+    pub join_indices: Vec<usize>,
     pub remote_select:  Select,
 }
 
