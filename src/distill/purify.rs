@@ -1,9 +1,10 @@
 use sqlparser::tokenizer::Span;
-use sqlparser::ast::{Expr, FunctionArg, FunctionArgExpr, Ident, ObjectName, ObjectNamePart, Select, TableFunctionArgs, Value, ValueWithSpan};
+use sqlparser::ast::{Expr, FunctionArg, FunctionArgExpr, Ident, ObjectName, ObjectNamePart, Select, TableFactor, TableFunctionArgs, Value, ValueWithSpan};
 
-pub struct Pass {
+#[derive(Debug)]
+pub struct Pass<'a> {
     pub from_index: usize,
-    pub include_relation: bool,
+    pub initial_table: &'a mut TableFactor,
     pub join_indices: Vec<usize>,
     pub remote_select:  Select,
 }
