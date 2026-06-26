@@ -127,7 +127,7 @@ pub fn interpret(input: &str) -> Option<String> {
             // TODO: Add projections, where, group by, order by, etc... 
 
             // 3.) Purify the table with the remote select as the argument.
-            for (from_index, include_relations, joins_to_include, remote_select) in purify_pass.iter() {
+            for (from_index, include_relation, joins_to_include, remote_select) in purify_pass.iter_mut() {
                 
                 // Capture the from indice we'll be applying the purification to.
                 let from = &mut select.from[*from_index];
@@ -135,13 +135,14 @@ pub fn interpret(input: &str) -> Option<String> {
                 // The specific table we'll be applying the purification to.
                 // Depending on the purifaction pass the table may be the
                 // from's relation table
-                let mut table_to_purify = if *include_relations {
+                let mut table_to_purify = if *include_relation {
                     &mut from.relation
                 
-                // Or it may be the first join's relation table.
+                // Or it may be the first join's relation table. (Removing it from
+                // the include vector due to cleaning up later).
                 } else {
-                    let first_join = joins_to_include.first()?;
-                    &mut from.joins[*first_join].relation
+                    let first_index = joins_to_include.remove(0);
+                    &mut from.joins[first_index].relation
                 };
 
                 // Actually purify the table with the remote select as the query argument.
@@ -151,22 +152,8 @@ pub fn interpret(input: &str) -> Option<String> {
                 
                 // Finally after purifying the table, clean up the joins that were included
                 // in reverse order to ensure index safety.
-
-                // Be aware if the remote select's from was from the original from's relation
-                // or the first join.
-                for (i, join_index) in joins_to_include.iter().enumerate().rev() {
-                    
-                    // If the original from's relation is not included
-                    // and the index of the join's were iterating is 0 (the first one)
-                    // then skip it. This clearly indicates the remote
-                    // select is using the first join as the relation.
-                    if !*include_relations && i == 0 {
-                        continue;
-
-                    // Else the join is removed (safely as we're in reverse order).
-                    } else {
-                        from.joins.remove(*join_index);
-                    }
+                for join_index in joins_to_include.iter().rev() {
+                    from.joins.remove(*join_index);
                 }
                 
                 // TODO: Clean up where(s), group by(s), order by(s), etc...
