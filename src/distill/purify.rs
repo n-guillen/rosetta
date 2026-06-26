@@ -1,5 +1,12 @@
 use sqlparser::tokenizer::Span;
-use sqlparser::ast::{FunctionArg, FunctionArgExpr, Ident, ObjectName, ObjectNamePart, Value, ValueWithSpan, Expr, TableFunctionArgs};
+use sqlparser::ast::{Expr, FunctionArg, FunctionArgExpr, Ident, ObjectName, ObjectNamePart, Select, TableFunctionArgs, Value, ValueWithSpan};
+
+pub struct Pass {
+    pub from_index: usize,
+    pub include_relation: bool,
+    pub joins_to_include: Vec<usize>,
+    pub remote_select:  Select,
+}
 
 pub fn to_openquery(name: &mut ObjectName, args: &mut Option<TableFunctionArgs>, remote_query: String) -> Result<(), Box<dyn std::error::Error>> {
     // Changing the table into OPENQUERY

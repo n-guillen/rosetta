@@ -11,7 +11,7 @@ pub mod remote_tables;
 
 use crate::interpret::modality::{Modality};
 use crate::distill::empty::{empty_select};
-use crate::distill::purify::{to_openquery};
+use crate::distill::purify::{to_openquery, Pass};
 
 // Chunks the input text and interprets per-chunk.
 pub fn chunk_and_interpret(input: String) -> String {
@@ -62,7 +62,7 @@ pub fn interpret(input: &str) -> Option<String> {
             
             // 1.) Start collecting information on which tables to
             //     purify and how.
-            let mut purify_pass: Vec<(usize, bool, Vec<usize>, sqlparser::ast::Select)> = vec![]; // from index, include relation, joins index to include, remote select to populate
+            let mut passes: Vec<Pass> = vec![];
             for (i, from) in select.from.iter().enumerate() {
 
                 // Determine if we include the from relation or not 
@@ -83,23 +83,23 @@ pub fn interpret(input: &str) -> Option<String> {
                 // TODO: This works, and it is fine, but below when collecting
                 //       the "remote froms" rustc can't trust our first join.
                 if include_relation || joins_to_include.len() > 0 {
-                    purify_pass.push((i, include_relation, joins_to_include, empty_select()));
+                    passes.push(Pass{from_index: i, include_relation, joins_to_include, remote_select: empty_select()});
                 }
             }
             
             // 2.) Begin creating the purifed pieces of the remote query
             //     that will eventually be used in the created remote select.
-            for (purify_index, include_relation, joins_to_include, remote_select) in purify_pass.iter_mut().rev() {
-                let original_from = &select.from[*purify_index];
+            for pass in passes.iter_mut().rev() {
+                let original_from = &select.from[pass.from_index];
                 
                 // Since we're pushing TableWithJoins into the vector
                 // we must establish a main relation table. In this case
                 // the table could either be the original from or the first
                 // join in the list to include.
-                let (purified_relation, relation_from_join) = if *include_relation {
+                let (purified_relation, relation_from_join) = if pass.include_relation {
                     (original_from.relation.clone(), false)
                 } else {
-                    let first_join = joins_to_include.first()?;
+                    let first_join = pass.joins_to_include.first()?;
                     (original_from.joins[*first_join].relation.clone(), true) // TODO: Handle this better...
                                                                                //       Right now the compiler can't trust
                                                                                //       that our first join exists, but we
@@ -109,7 +109,7 @@ pub fn interpret(input: &str) -> Option<String> {
                 };
 
                 let mut purified_joins: Vec<Join> = vec![];
-                for (i, join_index) in joins_to_include.iter().enumerate() {
+                for (i, join_index) in pass.joins_to_include.iter().enumerate() {
                     // When collecting the joins to bring over, we
                     // specifically want to skip the first join if
                     // our purified_relation was created from
@@ -121,38 +121,38 @@ pub fn interpret(input: &str) -> Option<String> {
 
                 // Push the reference of the from index we're iterating on along with the purified from
                 let purified = TableWithJoins{relation: purified_relation, joins: purified_joins};
-                remote_select.from.push(purified);
+                pass.remote_select.from.push(purified);
             }
 
             // TODO: Add projections, where, group by, order by, etc... 
 
             // 3.) Purify the table with the remote select as the argument.
-            for (from_index, include_relation, joins_to_include, remote_select) in purify_pass.iter_mut() {
+            for pass in passes.iter_mut() {
                 
                 // Capture the from indice we'll be applying the purification to.
-                let from = &mut select.from[*from_index];
+                let from = &mut select.from[pass.from_index];
                 
                 // The specific table we'll be applying the purification to.
                 // Depending on the purifaction pass the table may be the
                 // from's relation table
-                let mut table_to_purify = if *include_relation {
+                let mut table_to_purify = if pass.include_relation {
                     &mut from.relation
                 
                 // Or it may be the first join's relation table. (Removing it from
                 // the include vector due to cleaning up later).
                 } else {
-                    let first_index = joins_to_include.remove(0);
+                    let first_index = pass.joins_to_include.remove(0);
                     &mut from.joins[first_index].relation
                 };
 
                 // Actually purify the table with the remote select as the query argument.
                 if let TableFactor::Table {name, args, ..} = &mut table_to_purify {
-                    to_openquery(name, args, remote_select.to_string()).ok()?
+                    to_openquery(name, args, pass.remote_select.to_string()).ok()?
                 }
                 
                 // Finally after purifying the table, clean up the joins that were included
                 // in reverse order to ensure index safety.
-                for join_index in joins_to_include.iter().rev() {
+                for join_index in pass.joins_to_include.iter().rev() {
                     from.joins.remove(*join_index);
                 }
                 
