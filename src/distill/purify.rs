@@ -72,59 +72,83 @@ pub fn linking(from: &TableWithJoins, initial_table: &TableFactor, join_indices:
     // The list of cloned linked joins to populate and return.
     let mut linked_joins: Vec<Join> = vec![];
     
-    if let TableFactor::Table {alias, ..} = initial_table {
+    // TODO: Clean up this if let...
+    // Set the first alias to be our initial table.
+    // (using Option<> for safety.)
+    let mut alias = if let TableFactor::Table {alias, ..} = initial_table {
+        if let Some(a) = alias {
+            Some(a.name.to_string())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    // Begin retaining the join indices that fit the linking conditions.    
+    join_indices.retain(|i| {
         
-        // Begin retaining the join indices that fit the linking conditions.    
-        join_indices.retain(|i| {
-            
-            // Find the original join with the from reference provided.
-            let join = &from.joins[*i];
-            let mut contains_initial_alias = false;
-            
-            match &join.join_operator {
-                Join(c)
-                | Inner(c) 
-                | Left(c) 
-                | LeftOuter(c) 
-                | Right(c) 
-                | RightOuter(c) 
-                | FullOuter(c) => {
+        // Find the original join with the from reference provided.
+        let join = &from.joins[*i];
+        let mut contains_initial_alias = false;
+        
+        match &join.join_operator {
+            Join(c)
+            | Inner(c) 
+            | Left(c) 
+            | LeftOuter(c) 
+            | Right(c) 
+            | RightOuter(c) 
+            | FullOuter(c) => {
 
-                    // Determine if the join operator contains our initial table's alias.
-                    // This is fairly limited, but works for now.
-                    if let On(BinaryOp{left, right, ..}) = c {
-                        let _ = visit_expressions(left, |expr| {
-                            if let CompoundIdentifier(compound_identifier) = expr {
-                                if let Some(a) = alias {
-                                    if a.name.to_string() == compound_identifier[0].to_string() {
-                                        contains_initial_alias = true;
-                                    }
+                // Determine if the join operator contains our initial table's alias.
+                // This is fairly limited, but works for now.
+                if let On(BinaryOp{left, right, ..}) = c {
+                    let _ = visit_expressions(left, |expr| {
+                        if let CompoundIdentifier(compound_identifier) = expr {
+                            if let Some(a) = &alias {
+                                if *a == compound_identifier[0].to_string() {
+                                    contains_initial_alias = true;
                                 }
                             }
-                            
-                            ControlFlow::<()>::Continue(()) 
-                        });
-                        let _ = visit_expressions(right, |expr| {
-                            if let CompoundIdentifier(compound_identifier) = expr {
-                                if let Some(a) = alias {
-                                    if a.name.to_string() == compound_identifier[0].to_string() {
-                                        contains_initial_alias = true;
-                                    }
+                        }
+                        
+                        ControlFlow::<()>::Continue(()) 
+                    });
+                    let _ = visit_expressions(right, |expr| {
+                        if let CompoundIdentifier(compound_identifier) = expr {
+                            if let Some(a) = &alias {
+                                if *a == compound_identifier[0].to_string() {
+                                    contains_initial_alias = true;
                                 }
                             }
+                        }
 
-                            ControlFlow::<()>::Continue(()) 
-                        });
-                    }
+                        ControlFlow::<()>::Continue(()) 
+                    });
                 }
-                _ => {},
             }
-            
-            if contains_initial_alias { linked_joins.push(join.clone()); }
-            contains_initial_alias // Retain the linked indice based on our condition.
-        });
-
-    }
+            _ => {},
+        }
+        
+        // If the join contains alias push it and
+        // set the new alias value for the next join.
+        if contains_initial_alias {
+            linked_joins.push(join.clone());
+        
+            // TODO: Clean up this if let...
+            alias = if let TableFactor::Table {alias, ..} = &join.relation {
+                if let Some(a) = alias {
+                    Some(a.name.to_string())
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
+        contains_initial_alias // Retain the linked indice based on our condition.
+    });
     
     linked_joins // Return the collected clones of the joins.
 }
