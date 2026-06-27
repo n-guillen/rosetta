@@ -58,37 +58,39 @@ pub fn interpret(input: &str) -> Option<String> {
     // Begin purifying the query until it is completely distilled.
     if let Query(query) = &mut original_ast[0] {
         if let Select(select) = &mut *query.body {
-            let select_reference = select.clone(); // Cloned select to avoid borrowing conflict.
             
-            // Iterate through each from and handle impurities.
-            for (i, from) in select.from.iter_mut().enumerate() {
-                let from_reference = &select_reference.from[i];
-
-                if let Some(mut impurity) = Impurity::from_passthrough(from) {
-                    
-                    // TODO: Handle minimum projection, where clauses, alias shadowing,
-                    //       subqueries, etc...
-
-                    let mut remote_select = empty_select();
-
-                    let relation = impurity.initial_table.clone();
-                    let joins = linking(from_reference, &relation, &mut impurity.join_indices);
-
-                    remote_select.from.push(TableWithJoins{relation, joins});
-                    
-                    
-                    // Purify the table's name with the remote query as arguement.
-                    if let TableFactor::Table {name, args, ..} = impurity.initial_table {
-                        to_openquery(name, args, remote_select.to_string()).unwrap();
-                    }
-
-                    // Clean up the impure joins.
-                    for join_index in impurity.join_indices.iter().rev() {
-                        from.joins.remove(*join_index);
+            // Loop the select through purification until it is of local modality.
+            while !matches!(Modality::from_query(select), Modality::Local) {
+                let select_reference = select.clone(); // Cloned select to avoid borrowing conflict.
+                
+                // Iterate through each from and handle impurities.
+                for (i, from) in select.from.iter_mut().enumerate() {
+                    let from_reference = &select_reference.from[i];
+    
+                    if let Some(mut impurity) = Impurity::from_passthrough(from) {
+                        
+                        // TODO: Handle minimum projection, where clauses, alias shadowing,
+                        //       subqueries, etc...
+    
+                        let mut remote_select = empty_select();
+    
+                        let relation = impurity.initial_table.clone();
+                        let joins = linking(from_reference, &relation, &mut impurity.join_indices);
+                        remote_select.from.push(TableWithJoins{relation, joins});
+                        
+                        // Purify the table's name with the remote query as arguement.
+                        if let TableFactor::Table {name, args, ..} = impurity.initial_table {
+                            to_openquery(name, args, remote_select.to_string()).unwrap();
+                        }
+    
+                        // Clean up the impure joins.
+                        for join_index in impurity.join_indices.iter().rev() {
+                            from.joins.remove(*join_index);
+                        }
                     }
                 }
-
             }
+
         }
     }
     
