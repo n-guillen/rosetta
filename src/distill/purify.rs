@@ -1,5 +1,10 @@
+use std::ops::ControlFlow;
+
+use sqlparser::ast::Expr::{BinaryOp, CompoundIdentifier};
 use sqlparser::tokenizer::Span;
-use sqlparser::ast::{Expr, FunctionArg, FunctionArgExpr, Ident, ObjectName, ObjectNamePart, TableFactor, TableFunctionArgs, TableWithJoins, Value, ValueWithSpan};
+use sqlparser::ast::{Expr, FunctionArg, FunctionArgExpr, Ident, Join, ObjectName, ObjectNamePart, TableFactor, TableFunctionArgs, TableWithJoins, Value, ValueWithSpan, visit_expressions};
+use sqlparser::ast::JoinOperator::{*};
+use sqlparser::ast::JoinConstraint::On;
 
 use crate::interpret::modality::Modality;
 
@@ -20,7 +25,6 @@ pub struct Impurity<'a> {
 
 impl<'a> Impurity<'a> {
     /// Passes through a select's `FROM` and returns an optional `Impurity`.
-    /// This function contains the linking process.
     pub fn from_passthrough(from: &mut TableWithJoins) -> Option<Impurity> {
 
         // Determine if we include the from relation or not 
@@ -31,8 +35,9 @@ impl<'a> Impurity<'a> {
         let mut join_indices: Vec<usize> = vec![];
         for (i, join) in from.joins.iter().enumerate() {
             
-            // This is the linking process, at the moment it isn't very robust.
-            // (any remote table can make it through...)
+            // Any remote joins are considered impure, and will later
+            // be refined by the linking process if they should be
+            // included in the remote query or not.
             let join_modality = Modality::from_table(&join.relation);
             if matches!(join_modality, Modality::Remote) { join_indices.push(i); }
         }
@@ -46,7 +51,7 @@ impl<'a> Impurity<'a> {
         } else {
             None
         };
-        
+
         // Return the impurity if found, or None.
         if let Some(initial_table) = initial_table {
             Some(Impurity {initial_table, join_indices})
@@ -54,6 +59,74 @@ impl<'a> Impurity<'a> {
             None
         }
     }
+}
+
+/// Linking will retain the join indices that follow certain conditions
+/// and also return a `Vec<Join>` for convenience.
+///
+/// Anything that does not fit these conditions will be removed from the
+/// `join_indices` and ultimately stay in the original query to be picked
+/// up by the next impurity passthrough. 
+pub fn linking(from: &TableWithJoins, initial_table: &TableFactor, join_indices: &mut Vec<usize>) -> Vec<Join> {
+
+    // The list of cloned linked joins to populate and return.
+    let mut linked_joins: Vec<Join> = vec![];
+    
+    if let TableFactor::Table {alias, ..} = initial_table {
+        
+        // Begin retaining the join indices that fit the linking conditions.    
+        join_indices.retain(|i| {
+            
+            // Find the original join with the from reference provided.
+            let join = &from.joins[*i];
+            let mut contains_initial_alias = false;
+            
+            match &join.join_operator {
+                Join(c)
+                | Inner(c) 
+                | Left(c) 
+                | LeftOuter(c) 
+                | Right(c) 
+                | RightOuter(c) 
+                | FullOuter(c) => {
+
+                    // Determine if the join operator contains our initial table's alias.
+                    // This is fairly limited, but works for now.
+                    if let On(BinaryOp{left, right, ..}) = c {
+                        let _ = visit_expressions(left, |expr| {
+                            if let CompoundIdentifier(compound_identifier) = expr {
+                                if let Some(a) = alias {
+                                    if a.name.to_string() == compound_identifier[0].to_string() {
+                                        contains_initial_alias = true;
+                                    }
+                                }
+                            }
+                            
+                            ControlFlow::<()>::Continue(()) 
+                        });
+                        let _ = visit_expressions(right, |expr| {
+                            if let CompoundIdentifier(compound_identifier) = expr {
+                                if let Some(a) = alias {
+                                    if a.name.to_string() == compound_identifier[0].to_string() {
+                                        contains_initial_alias = true;
+                                    }
+                                }
+                            }
+
+                            ControlFlow::<()>::Continue(()) 
+                        });
+                    }
+                }
+                _ => {},
+            }
+            
+            if contains_initial_alias { linked_joins.push(join.clone()); }
+            contains_initial_alias // Retain the linked indice based on our condition.
+        });
+
+    }
+    
+    linked_joins // Return the collected clones of the joins.
 }
 
 pub fn to_openquery(name: &mut ObjectName, args: &mut Option<TableFunctionArgs>, remote_query: String) -> Result<(), Box<dyn std::error::Error>> {

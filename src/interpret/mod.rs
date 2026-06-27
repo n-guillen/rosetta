@@ -4,14 +4,14 @@ use sqlparser::ast::Expr::CompoundIdentifier;
 use sqlparser::ast::SelectItem::{self, QualifiedWildcard, UnnamedExpr, Wildcard};
 use sqlparser::ast::SetExpr::Select;
 use sqlparser::ast::Statement::{self, Query};
-use sqlparser::ast::{TableFactor};
+use sqlparser::ast::{TableFactor, TableWithJoins};
 
 pub mod modality;
 pub mod remote_tables;
 
 use crate::interpret::modality::{Modality};
 use crate::distill::empty::{empty_select};
-use crate::distill::purify::{Impurity, to_openquery};
+use crate::distill::purify::{Impurity, linking, to_openquery};
 
 // Chunks the input text and interprets per-chunk.
 pub fn chunk_and_interpret(input: String) -> String {
@@ -64,15 +64,22 @@ pub fn interpret(input: &str) -> Option<String> {
             for (i, from) in select.from.iter_mut().enumerate() {
                 let from_reference = &select_reference.from[i];
 
-                if let Some(impurity) = Impurity::from_passthrough(from) {
+                if let Some(mut impurity) = Impurity::from_passthrough(from) {
                     
                     // TODO: Handle minimum projection, where clauses, alias shadowing,
                     //       subqueries, etc...
-                    //
-                    // For example, purify the from with an empty select.
-                    let example_select = empty_select();
+
+                    let mut remote_select = empty_select();
+
+                    let relation = impurity.initial_table.clone();
+                    let joins = linking(from_reference, &relation, &mut impurity.join_indices);
+
+                    remote_select.from.push(TableWithJoins{relation, joins});
+                    
+                    
+                    // Purify the table's name with the remote query as arguement.
                     if let TableFactor::Table {name, args, ..} = impurity.initial_table {
-                        to_openquery(name, args, example_select.to_string()).unwrap();
+                        to_openquery(name, args, remote_select.to_string()).unwrap();
                     }
 
                     // Clean up the impure joins.
