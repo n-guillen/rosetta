@@ -4,14 +4,14 @@ use sqlparser::ast::Expr::CompoundIdentifier;
 use sqlparser::ast::SelectItem::{self, QualifiedWildcard, UnnamedExpr, Wildcard};
 use sqlparser::ast::SetExpr::Select;
 use sqlparser::ast::Statement::{self, Query};
-use sqlparser::ast::{Join, TableFactor, TableWithJoins};
+use sqlparser::ast::{TableFactor};
 
 pub mod modality;
 pub mod remote_tables;
 
 use crate::interpret::modality::{Modality};
 use crate::distill::empty::{empty_select};
-use crate::distill::purify::{to_openquery, Pass};
+use crate::distill::purify::{Impurity, to_openquery};
 
 // Chunks the input text and interprets per-chunk.
 pub fn chunk_and_interpret(input: String) -> String {
@@ -55,84 +55,31 @@ pub fn interpret(input: &str) -> Option<String> {
     // while being multi-select, we can't guarentee saftey and have to return.
     if (!uses_aliases | projects_wildcard) && multi_select { return None; }
     
-    // Begin looping though each table in the FROM and possible JOINs
-    // to purify into an OPENQUERY().
+    // Begin purifying the query until it is completely distilled.
     if let Query(query) = &mut original_ast[0] {
         if let Select(select) = &mut *query.body {
             
-            // 1.) Start collecting information on which tables to and how.
-            let select_reference = select.clone(); 
-            let mut passes: Vec<Pass> = vec![];
+            // Iterate through each from and handle impurities.
+            for from in select.from.iter_mut() {
 
-            for (i, from) in select.from.iter_mut().enumerate() {
-
-                // Determine if we include the from relation or not 
-                let from_modality = Modality::from_table(&from.relation);
-                let include_relation = matches!(from_modality, Modality::Remote);
-                
-                // Determine if any joins should be included
-                let mut join_indices: Vec<usize> = vec![];
-                for (i, join) in from.joins.iter().enumerate() {
+                if let Some(impurity) = Impurity::from_passthrough(from) {
                     
-                    // If the join is remote, indicate it needs to be included.
-                    let join_modality = Modality::from_table(&join.relation);
-                    if matches!(join_modality, Modality::Remote) { join_indices.push(i); }
+                    // TODO: Handle minimum projection, where clauses, alias shadowing,
+                    //       subqueries, etc...
+                    //
+                    // For example, purify the from with an empty select.
+                    let example_select = empty_select();
+                    if let TableFactor::Table {name, args, ..} = impurity.initial_table {
+                        to_openquery(name, args, example_select.to_string()).unwrap();
+                    }
+
+                    // Clean up the impure joins.
+                    for join_index in impurity.join_indices.iter().rev() {
+                        from.joins.remove(*join_index);
+                    }
                 }
 
-                // Create a mutable reference to the initial table.
-                let initial_table: Option<&mut TableFactor> = if include_relation {
-                    Some(&mut from.relation)
-                } else if join_indices.len() > 0 {
-                    let first_index = join_indices.remove(0);
-                    Some(&mut from.joins[first_index].relation)
-                } else {
-                    None
-                };
-                
-                // Push the collected information if there is a remote table
-                // for us to later purify.
-                if let Some(initial_table) = initial_table {
-                    passes.push(Pass{from_index: i, initial_table, join_indices, remote_select: empty_select()});
-                }
             }
-
-            // 2.) Begin creating the purifed pieces of the remote query
-            //     that will eventually be used in the created remote select.
-            // for pass in passes.iter_mut().rev() {
-                
-            //     //
-            //     let original_from = &select_reference.from[pass.from_index];
-            //     let purified_relation = pass.initial_table.clone();
-
-            //     let mut purified_joins: Vec<Join> = vec![];
-            //     for join_index in pass.join_indices.iter() {
-            //         purified_joins.push(original_from.joins[*join_index].clone());
-            //     }
-
-            //     // Push the reference of the from index we're iterating on along with the purified from
-            //     let purified = TableWithJoins{relation: purified_relation, joins: purified_joins};
-            //     pass.remote_select.from.push(purified);
-            // }
-
-            // // TODO: Add projections, where, group by, order by, etc... 
-
-            // 3.) Purify the table with the remote select as the argument.
-            for pass in passes.iter_mut() {
-                
-                // Actually purify the table with the remote select as the query argument.
-                if let TableFactor::Table {name, args, ..} = pass.initial_table {
-                    to_openquery(name, args, pass.remote_select.to_string()).ok()?
-                }
-                
-                // Finally after purifying the table, clean up the joins that were included
-                // in reverse order to ensure index safety.
-                // for join_index in pass.join_indices.iter().rev() {
-                //     select.from[pass.from_index].joins.remove(*join_index);
-                // }
-                
-                // TODO: Clean up where(s), group by(s), order by(s), etc...
-            } 
-            
         }
     }
     

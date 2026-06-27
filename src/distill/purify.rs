@@ -1,12 +1,59 @@
 use sqlparser::tokenizer::Span;
-use sqlparser::ast::{Expr, FunctionArg, FunctionArgExpr, Ident, ObjectName, ObjectNamePart, Select, TableFactor, TableFunctionArgs, Value, ValueWithSpan};
+use sqlparser::ast::{Expr, FunctionArg, FunctionArgExpr, Ident, ObjectName, ObjectNamePart, TableFactor, TableFunctionArgs, TableWithJoins, Value, ValueWithSpan};
+
+use crate::interpret::modality::Modality;
 
 #[derive(Debug)]
-pub struct Pass<'a> {
-    pub from_index: usize,
+/// An impurity represents an initial table that needs to be purified
+/// along with any `JOIN`s to include with it. This serves as the basis
+/// to distilling a query by identifying what exactly needs to be purified.
+pub struct Impurity<'a> {
+    /// An initial table for the purification to happen.
+    ///
+    /// **Note:** This is a mutable reference `&mut` to the table
+    /// that will be purified, keep in mind the lifetime.
     pub initial_table: &'a mut TableFactor,
+    
+    /// The indices of `JOIN`s to be included in the purification.
     pub join_indices: Vec<usize>,
-    pub remote_select:  Select,
+}
+
+impl<'a> Impurity<'a> {
+    /// Passes through a select's `FROM` and returns an optional `Impurity`.
+    /// This function contains the linking process.
+    pub fn from_passthrough(from: &mut TableWithJoins) -> Option<Impurity> {
+
+        // Determine if we include the from relation or not 
+        let from_modality = Modality::from_table(&from.relation);
+        let include_relation = matches!(from_modality, Modality::Remote);
+        
+        // Determine if any joins should be included
+        let mut join_indices: Vec<usize> = vec![];
+        for (i, join) in from.joins.iter().enumerate() {
+            
+            // This is the linking process, at the moment it isn't very robust.
+            // (any remote table can make it through...)
+            let join_modality = Modality::from_table(&join.relation);
+            if matches!(join_modality, Modality::Remote) { join_indices.push(i); }
+        }
+        
+        // Create a mutable reference to the initial table.
+        let initial_table: Option<&mut TableFactor> = if include_relation {
+            Some(&mut from.relation)
+        } else if join_indices.len() > 0 {
+            let first_index = join_indices.remove(0);
+            Some(&mut from.joins[first_index].relation)
+        } else {
+            None
+        };
+        
+        // Return the impurity if found, or None.
+        if let Some(initial_table) = initial_table {
+            Some(Impurity {initial_table, join_indices})
+        } else {
+            None
+        }
+    }
 }
 
 pub fn to_openquery(name: &mut ObjectName, args: &mut Option<TableFunctionArgs>, remote_query: String) -> Result<(), Box<dyn std::error::Error>> {
