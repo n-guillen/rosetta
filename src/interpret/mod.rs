@@ -58,9 +58,11 @@ pub fn interpret(input: &str) -> Option<String> {
     // Begin purifying the query until it is completely distilled.
     if let Query(query) = &mut original_ast[0] {
         if let Select(select) = &mut *query.body {
+            let select_reference = select.clone(); // Cloned select to avoid borrowing conflict.
             
             // Iterate through each from and handle impurities.
-            for from in select.from.iter_mut() {
+            for (i, from) in select.from.iter_mut().enumerate() {
+                let from_reference = &select_reference.from[i];
 
                 if let Some(impurity) = Impurity::from_passthrough(from) {
                     
