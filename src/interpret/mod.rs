@@ -11,7 +11,7 @@ pub mod remote_tables;
 
 use crate::interpret::modality::{Modality};
 use crate::distill::empty::{empty_select};
-use crate::distill::purify::{Impurity, linking, to_openquery};
+use crate::distill::purify::{AliasShadow, Impurity, linking, to_openquery};
 
 // Chunks the input text and interprets per-chunk.
 pub fn chunk_and_interpret(input: String) -> String {
@@ -62,15 +62,15 @@ pub fn interpret(input: &str) -> Option<String> {
             // Loop the select through purification until it is of local modality.
             while !matches!(Modality::from_query(select), Modality::Local) {
                 let select_reference = select.clone(); // Cloned select to avoid borrowing conflict.
-                
+                let mut alias_shadows: Vec<AliasShadow> = vec![];
+
                 // Iterate through each from and handle impurities.
                 for (i, from) in select.from.iter_mut().enumerate() {
                     let from_reference = &select_reference.from[i];
     
                     if let Some(mut impurity) = Impurity::from_passthrough(from) {
                         
-                        // TODO: Handle minimum projection, where clauses, alias shadowing,
-                        //       subqueries, etc...
+                        // TODO: Handle minimum projection, where clauses, subqueries, etc...
     
                         let mut remote_select = empty_select();
     
@@ -79,16 +79,32 @@ pub fn interpret(input: &str) -> Option<String> {
                         remote_select.from.push(TableWithJoins{relation, joins});
                         
                         // Purify the table's name with the remote query as arguement.
-                        if let TableFactor::Table {name, args, ..} = impurity.initial_table {
+                        if let TableFactor::Table {name, args, alias, ..} = impurity.initial_table {
                             to_openquery(name, args, remote_select.to_string()).unwrap();
-                        }
     
+                            // If more than one alias was collected, push an alias shadow
+                            // and modify the initial table's alias.
+                            if collected_aliases.len() > 1 {
+                                let alias_shadow = AliasShadow::from_index(i, collected_aliases);
+                                if let Some(a) = alias { a.name.value = alias_shadow.index.clone(); }
+
+                                alias_shadows.push(alias_shadow);
+                            }
+                        }
+                        
                         // Clean up the impure joins.
                         for join_index in impurity.join_indices.iter().rev() {
                             from.joins.remove(*join_index);
                         }
+
                     }
                 }
+
+                // Perform alias shadowing on the collected alises.
+                for shadow in alias_shadows.iter() {
+                    shadow.apply_to(select);
+                }
+
             }
 
         }

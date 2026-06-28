@@ -2,7 +2,7 @@ use std::ops::ControlFlow;
 
 use sqlparser::ast::Expr::{BinaryOp, CompoundIdentifier};
 use sqlparser::tokenizer::Span;
-use sqlparser::ast::{Expr, FunctionArg, FunctionArgExpr, Ident, Join, ObjectName, ObjectNamePart, TableFactor, TableFunctionArgs, TableWithJoins, Value, ValueWithSpan, visit_expressions};
+use sqlparser::ast::{Expr, FunctionArg, FunctionArgExpr, Ident, Join, ObjectName, ObjectNamePart, TableFactor, TableFunctionArgs, TableWithJoins, Value, ValueWithSpan, VisitMut, visit_expressions, visit_expressions_mut};
 use sqlparser::ast::JoinOperator::{*};
 use sqlparser::ast::JoinConstraint::On;
 
@@ -139,6 +139,42 @@ pub fn linking(from: &TableWithJoins, initial_table: &TableFactor, join_indices:
     });
     
     (linked_joins, collected_aliases) // Return the collected clones of the joins.
+}
+
+/// An alias shadow contains a shared index for a group of alises to be shadowed under.
+pub struct AliasShadow {
+    /// The shared index.
+    pub index: String,
+    
+    /// The `Vec` of string aliases to shadow under the one index.
+    pub aliases: Vec<String>,
+}
+
+impl AliasShadow {
+    /// Easily create an alias shadow from a `usize` type index.
+    pub fn from_index(index: usize, aliases: Vec<String>) -> AliasShadow {
+        let index = String::from("as__".to_owned() + &index.to_string());
+        AliasShadow { index, aliases }
+    }
+
+    /// Easily apply the alias shadow to any type that implements the `VisitMut` trait.
+    // TODO: Return a Result<T, E>.
+    // TODO: Exclude subqueries aliases from being shadowed.
+    pub fn apply_to<V>(&self, query: &mut V)
+    where
+        V: VisitMut
+    {
+        let _ = visit_expressions_mut(query, |expr| {
+
+            // (only handling compound identifiers...)
+            if let CompoundIdentifier(compound_identifier) = expr {
+                if *&self.aliases.contains(&compound_identifier[0].value) {
+                    compound_identifier[0].value = self.index.clone();
+                }
+            }
+            ControlFlow::<()>::Continue(())
+        });
+    }
 }
 
 pub fn to_openquery(name: &mut ObjectName, args: &mut Option<TableFunctionArgs>, remote_query: String) -> Result<(), Box<dyn std::error::Error>> {
