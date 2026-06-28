@@ -75,7 +75,7 @@ pub fn interpret(input: &str) -> Option<String> {
                         let mut remote_select = empty_select();
     
                         let relation = impurity.initial_table.clone();
-                        let joins = linking(from_reference, &relation, &mut impurity.join_indices);
+                        let (joins, collected_aliases) = linking(from_reference, &relation, &mut impurity.join_indices);
                         remote_select.from.push(TableWithJoins{relation, joins});
                         
                         // Purify the table's name with the remote query as arguement.

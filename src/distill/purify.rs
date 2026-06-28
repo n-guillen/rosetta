@@ -61,36 +61,31 @@ impl<'a> Impurity<'a> {
     }
 }
 
-/// Linking will retain the join indices that follow certain conditions
-/// and also return a `Vec<Join>` for convenience.
+/// Linking will retain the join indices that properly join onto each other,
+/// returning a `Vec` of the cloned joins retained and all the table aliases used.
 ///
-/// Anything that does not fit these conditions will be removed from the
+/// Any join that does not properly join onto another be removed from the
 /// `join_indices` and ultimately stay in the original query to be picked
 /// up by the next impurity passthrough. 
-pub fn linking(from: &TableWithJoins, initial_table: &TableFactor, join_indices: &mut Vec<usize>) -> Vec<Join> {
+pub fn linking(from: &TableWithJoins, initial_table: &TableFactor, join_indices: &mut Vec<usize>) -> (Vec<Join>, Vec<String>) {
 
-    // The list of cloned linked joins to populate and return.
+    // The list of cloned linked joins and alises to populate and return.
     let mut linked_joins: Vec<Join> = vec![];
+    let mut collected_aliases: Vec<String> = vec![];
     
-    // TODO: Clean up this if let...
-    // Set the first alias to be our initial table.
-    // (using Option<> for safety.)
-    let mut alias = if let TableFactor::Table {alias, ..} = initial_table {
+    // Push the initial table's alias as the first one.
+    if let TableFactor::Table {alias, ..} = initial_table {
         if let Some(a) = alias {
-            Some(a.name.to_string())
-        } else {
-            None
+            collected_aliases.push(a.name.to_string());
         }
-    } else {
-        None
-    };
+    }
 
     // Begin retaining the join indices that fit the linking conditions.    
     join_indices.retain(|i| {
         
         // Find the original join with the from reference provided.
         let join = &from.joins[*i];
-        let mut contains_initial_alias = false;
+        let mut contained_in_collected = false;
         
         match &join.join_operator {
             Join(c)
@@ -106,10 +101,9 @@ pub fn linking(from: &TableWithJoins, initial_table: &TableFactor, join_indices:
                 if let On(BinaryOp{left, right, ..}) = c {
                     let _ = visit_expressions(left, |expr| {
                         if let CompoundIdentifier(compound_identifier) = expr {
-                            if let Some(a) = &alias {
-                                if *a == compound_identifier[0].to_string() {
-                                    contains_initial_alias = true;
-                                }
+                            let ident_alias = compound_identifier[0].to_string();
+                            if collected_aliases.contains(&ident_alias) {
+                                contained_in_collected = true;
                             }
                         }
                         
@@ -117,10 +111,9 @@ pub fn linking(from: &TableWithJoins, initial_table: &TableFactor, join_indices:
                     });
                     let _ = visit_expressions(right, |expr| {
                         if let CompoundIdentifier(compound_identifier) = expr {
-                            if let Some(a) = &alias {
-                                if *a == compound_identifier[0].to_string() {
-                                    contains_initial_alias = true;
-                                }
+                            let ident_alias = compound_identifier[0].to_string();
+                            if collected_aliases.contains(&ident_alias) {
+                                contained_in_collected = true;
                             }
                         }
 
@@ -131,26 +124,21 @@ pub fn linking(from: &TableWithJoins, initial_table: &TableFactor, join_indices:
             _ => {},
         }
         
-        // If the join contains alias push it and
-        // set the new alias value for the next join.
-        if contains_initial_alias {
+        if contained_in_collected {
             linked_joins.push(join.clone());
         
-            // TODO: Clean up this if let...
-            alias = if let TableFactor::Table {alias, ..} = &join.relation {
+            // If the current table was joined on any collected alias
+            // then add the current table's alias to the collected aliases. 
+            if let TableFactor::Table {alias, ..} = &join.relation {
                 if let Some(a) = alias {
-                    Some(a.name.to_string())
-                } else {
-                    None
+                    collected_aliases.push(a.name.to_string());
                 }
-            } else {
-                None
             }
         }
-        contains_initial_alias // Retain the linked indice based on our condition.
+        contained_in_collected // Retain the linked indice based on our condition.
     });
     
-    linked_joins // Return the collected clones of the joins.
+    (linked_joins, collected_aliases) // Return the collected clones of the joins.
 }
 
 pub fn to_openquery(name: &mut ObjectName, args: &mut Option<TableFunctionArgs>, remote_query: String) -> Result<(), Box<dyn std::error::Error>> {
