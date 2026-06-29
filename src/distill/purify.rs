@@ -43,11 +43,18 @@ impl<'a> Impurity<'a> {
         }
         
         // Create a mutable reference to the initial table.
+        // If the include_relation is true, then the initial table belongs to the from's relation.
         let initial_table: Option<&mut TableFactor> = if include_relation {
             Some(&mut from.relation)
+            
+        // Else include_relation is false and join_indices is populated,
+        // meaning the initial table belongs to a join's relation.
         } else if join_indices.len() > 0 {
+            // Remove join from join_indices as it will be the main relation.
             let first_index = join_indices.remove(0);
             Some(&mut from.joins[first_index].relation)
+        
+        // Otherwise there is no initial table.
         } else {
             None
         };
