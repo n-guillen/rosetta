@@ -60,7 +60,9 @@ pub fn interpret(input: &str) -> Option<String> {
         if let Select(select) = &mut *query.body {
             
             // Loop the select through purification until it is of local modality.
-            while !matches!(Modality::from_query(select), Modality::Local) {
+            // (limited to 10 passes.) TODO: Improve looping clarity.
+            let mut purify_index: usize = 0;
+            while !matches!(Modality::from_query(select), Modality::Local) && purify_index <= 10 {
                 let select_reference = select.clone(); // Cloned select to avoid borrowing conflict.
                 let mut alias_shadows: Vec<AliasShadow> = vec![];
 
@@ -85,7 +87,7 @@ pub fn interpret(input: &str) -> Option<String> {
                             // If more than one alias was collected, push an alias shadow
                             // and modify the initial table's alias.
                             if collected_aliases.len() > 1 {
-                                let alias_shadow = AliasShadow::from_index(i, collected_aliases);
+                                let alias_shadow = AliasShadow::from_index(purify_index, collected_aliases);
                                 if let Some(a) = alias { a.name.value = alias_shadow.index.clone(); }
 
                                 alias_shadows.push(alias_shadow);
@@ -104,7 +106,8 @@ pub fn interpret(input: &str) -> Option<String> {
                 for shadow in alias_shadows.iter() {
                     shadow.apply_to(select);
                 }
-
+            
+            purify_index += 1;
             }
 
         }
