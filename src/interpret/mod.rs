@@ -12,6 +12,7 @@ pub mod remote_tables;
 use crate::interpret::modality::{Modality};
 use crate::distill::empty::{empty_select};
 use crate::distill::purify::{AliasShadow, Impurity, linking, to_openquery};
+use crate::distill::optimize::{optimize_where};
 
 // Chunks the input text and interprets per-chunk.
 pub fn chunk_and_interpret(input: String) -> String {
@@ -71,14 +72,16 @@ pub fn interpret(input: &str) -> Option<String> {
                     let from_reference = &select_reference.from[i];
     
                     if let Some(mut impurity) = Impurity::from_passthrough(from) {
-                        
-                        // TODO: Handle minimum projection, where clauses, subqueries, etc...
-    
                         let mut remote_select = empty_select();
-    
+                        
                         let relation = impurity.initial_table.clone();
-                        let (joins, collected_aliases) = linking(from_reference, &relation, &mut impurity.join_indices);
+                        let (mut joins, collected_aliases) = linking(from_reference, &relation, &mut impurity.join_indices);
+                        let selection = optimize_where(&mut select.selection, &collected_aliases, &mut joins);
+
                         remote_select.from.push(TableWithJoins{relation, joins});
+                        remote_select.selection = selection;
+
+                        // TODO: Handle minimum projection, where clauses, subqueries, etc...
                         
                         // Purify the table's name with the remote query as arguement.
                         if let TableFactor::Table {name, args, alias, ..} = impurity.initial_table {
