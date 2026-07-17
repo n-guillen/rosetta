@@ -7,9 +7,10 @@ use sqlparser::ast::JoinOperator::{*};
 use sqlparser::ast::JoinConstraint::On;
 use sqlparser::ast::BinaryOperator::{Gt, Lt, GtEq, LtEq, Eq, NotEq, And, Or};
 
+#[derive(Debug)]
 pub enum OperationType {
     TrueOperation,
-    GroupOperation,
+    GroupOperation(BinaryOperator),
 }
 
 impl OperationType {
@@ -18,8 +19,8 @@ impl OperationType {
             Eq | NotEq | Gt | Lt | GtEq | LtEq => { 
                 return Some(OperationType::TrueOperation);
             },
-            And | Or => {
-                return Some(OperationType::GroupOperation);
+            op@ (And | Or) => {
+                return Some(OperationType::GroupOperation(op.clone()));
             },
             _ => { return None; }
         }
