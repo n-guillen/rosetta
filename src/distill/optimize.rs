@@ -29,14 +29,21 @@ impl OperationType {
 
 #[derive(Debug)]
 pub struct OperationNode {
-    valid: Option<bool>,
+    valid: Option<Valid>,
     expression: Expr,
     r#type: OperationType,
     side: Option<Side>,
     children: Vec<OperationNode>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
+pub enum Valid {
+    Valid,
+    Split(Side),
+    Invalid,
+}
+
+#[derive(Debug, PartialEq)]
 pub enum Side {
     Left,
     Right,
@@ -65,8 +72,8 @@ impl OperationNode {
     pub fn is_valid(&mut self, collected_aliases: &Vec<String>) {
     
         // Determine if the operation is a valid optimization uniquely for True and Group variants.
-        let mut valid: Option<bool> = None;
-        if let OperationType::TrueOperation = self.r#type {
+        let mut valid: Valid = Valid::Invalid;
+        if let OperationType::TrueOperation = &self.r#type {
             
             if let BinaryOp { left, right, .. } = &self.expression {
                 
@@ -79,14 +86,8 @@ impl OperationNode {
                     // against a hardcoded value (ignored) and if the alias
                     // is contained in our collected aliases.
                     (CompoundIdentifier(c), Value(..)) |
-                    (Value(..), CompoundIdentifier(c)) => {Some(collected_aliases.contains(&c[0].to_string()))},
-                    _ => {Some(false)},
-                };
-                
-            }
-        } 
-        
-        self.valid = valid;
+                    (Value(..), CompoundIdentifier(c)) => {if collected_aliases.contains(&c[0].to_string()) {Valid::Valid} else {Valid::Invalid}},
+                    _ => {Valid::Invalid},
     }
 }
 
@@ -95,7 +96,8 @@ pub fn optimize_where(selection: &mut Option<Expr>, collected_aliases: &Vec<Stri
     let mut where_clause = selection.as_mut()?;
     let mut remote_where: Option<Expr> = None;
     
-    let root = OperationNode::from_expression(where_clause, None)?;
+    let mut root = OperationNode::from_expression(where_clause, None)?;
+    root.is_valid(collected_aliases);
     dbg!(&root);
 
     remote_where
