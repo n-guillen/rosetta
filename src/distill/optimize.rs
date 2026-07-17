@@ -52,7 +52,7 @@ impl OperationNode {
         // Recursively collect children until the end of the operation tree.
         let mut children = vec![];
         let left_child = OperationNode::from_expression(left, Some(Side::Left));
-        let right_child = OperationNode::from_expression(left, Some(Side::Right));
+        let right_child = OperationNode::from_expression(right, Some(Side::Right));
         
         // Only add the children if they're both nodes.
         if let (Some(l), Some(r)) = (left_child, right_child) { children.push(l); children.push(r); }
