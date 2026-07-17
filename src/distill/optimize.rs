@@ -88,6 +88,47 @@ impl OperationNode {
                     (CompoundIdentifier(c), Value(..)) |
                     (Value(..), CompoundIdentifier(c)) => {if collected_aliases.contains(&c[0].to_string()) {Valid::Valid} else {Valid::Invalid}},
                     _ => {Valid::Invalid},
+                };
+                
+            }
+        } else if let OperationType::GroupOperation(op) = &self.r#type {
+            
+            // Safely mutably iterate through the children to bind the left and right child.
+            let mut iter = self.children.iter_mut();
+            let left_child = iter.next();
+            let right_child = iter.next();
+
+            // Recursively validate the children until the end of the operation tree.
+            let (Some(left), Some(right)) = (left_child, right_child) else { return (); };
+            if left.valid.is_none() {left.is_valid(collected_aliases);}
+            if right.valid.is_none() {right.is_valid(collected_aliases);}
+            
+            // Now that the children have been validated, do the same for this group operation node.
+            let (Some(left_valid), Some(right_valid)) = (left.valid.as_ref(), right.valid.as_ref()) else { return (); };
+            if let BinaryOperator::And = op {
+
+                // An AND operator can be split if only one side is valid.
+                // TO-DO: Exhaust split variants.
+                valid = match (left_valid, right_valid) {
+                    (Valid::Valid, Valid::Valid) => Valid::Valid,
+                    (Valid::Valid, Valid::Invalid) => Valid::Split(Side::Left),
+                    (Valid::Invalid, Valid::Valid) => Valid::Split(Side::Right),
+                    _ => Valid::Invalid,
+                }
+
+            } else if let BinaryOperator::Or = op {
+
+                // An OR operator can only be valid if both sides are, anything else is invalid.
+                valid = match (left_valid, right_valid) {
+                    (Valid::Valid, Valid::Valid) => Valid::Valid,
+                    _ => Valid::Invalid,
+                }
+
+            }
+
+        }
+        
+        self.valid = Some(valid);
     }
 }
 
