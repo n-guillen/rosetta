@@ -27,48 +27,76 @@ impl OperationType {
     }
 }
 
-pub struct OperationRelation<'a> {
-    parent: Option<&'a Expr>,
-    operation: &'a Expr,
+#[derive(Debug)]
+pub struct OperationNode {
+    valid: Option<bool>,
+    expression: Expr,
+    r#type: OperationType,
+    side: Option<Side>,
+    children: Vec<OperationNode>,
 }
 
-pub fn valid_where_optimization(collected_aliases: &Vec<String>, expression: &Expr) -> Option<(OperationType, bool)> {
+#[derive(Debug)]
+pub enum Side {
+    Left,
+    Right,
+}
 
-    // Only allow a BinaryOp while destructuring it and determine operation type.
-    let BinaryOp { left, op, right} = expression else { return None; };
-    let operation_type = OperationType::from_op(op)?;
-
-    // Determine if the operation is a valid optimization uniquely for True and Group variants.
-    let mut valid = false;
-    if let OperationType::TrueOperation = operation_type {
+impl OperationNode {
+    pub fn from_expression(expression: &Expr, side: Option<Side>) -> Option<OperationNode> {
         
-        // If this is a true operation (a non-grouping op) then determine
-        // if a compound identifier's alias is contained in the provided
-        // collected_aliases, meaning it is a potential optimization.
-        valid = match (&**left, &**right) {
+        // Only creating nodes from BinaryOp expressions at the moment. # TODO: Create from nested & in lists.
+        let BinaryOp { left, op, right } = expression else { return None; };
+        let r#type = OperationType::from_op(&op)?;
+        
+        // Recursively collect children until the end of the operation tree.
+        let mut children = vec![];
+        let left_child = OperationNode::from_expression(left, Some(Side::Left));
+        let right_child = OperationNode::from_expression(left, Some(Side::Right));
+        
+        // Only add the children if they're both nodes.
+        if let (Some(l), Some(r)) = (left_child, right_child) { children.push(l); children.push(r); }
+
+        // Default returning valid as None (as it is unknown at this point).
+        let valid = None;
+        Some(OperationNode {expression: expression.clone(), r#type, side, children, valid})
+    }
+
+    pub fn is_valid(&mut self, collected_aliases: &Vec<String>) {
+    
+        // Determine if the operation is a valid optimization uniquely for True and Group variants.
+        let mut valid: Option<bool> = None;
+        if let OperationType::TrueOperation = self.r#type {
             
-            // Checking if the compound identifier is being operated
-            // against a hardcoded value (ignored) and if the alias
-            // is contained in our collected aliases.
-            (CompoundIdentifier(c), Value(..)) |
-            (Value(..), CompoundIdentifier(c)) => {collected_aliases.contains(&c[0].to_string())},
-            _ => {false},
-        };
-
-    } 
-    // else if let OperationType::GroupOperation = operation_type {
-
-    // }
-
-    Some((operation_type, valid))
+            if let BinaryOp { left, right, .. } = &self.expression {
+                
+                // If this is a true operation (a non-grouping op) then determine
+                // if a compound identifier's alias is contained in the provided
+                // collected_aliases, meaning it is a potential optimization.
+                valid = match (&**left, &**right) {
+                    
+                    // Checking if the compound identifier is being operated
+                    // against a hardcoded value (ignored) and if the alias
+                    // is contained in our collected aliases.
+                    (CompoundIdentifier(c), Value(..)) |
+                    (Value(..), CompoundIdentifier(c)) => {Some(collected_aliases.contains(&c[0].to_string()))},
+                    _ => {Some(false)},
+                };
+                
+            }
+        } 
+        
+        self.valid = valid;
+    }
 }
+
 
 pub fn optimize_where(selection: &mut Option<Expr>, collected_aliases: &Vec<String>, joins: &mut Vec<Join>) -> Option<Expr> {
     let mut where_clause = selection.as_mut()?;
     let mut remote_where: Option<Expr> = None;
     
-    let (root_type, valid) = valid_where_optimization(collected_aliases, where_clause)?;
-    if valid { remote_where = Some(where_clause.clone()); }
+    let root = OperationNode::from_expression(where_clause, None)?;
+    dbg!(&root);
 
     remote_where
 }
