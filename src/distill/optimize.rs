@@ -1,7 +1,7 @@
 use std::ops::ControlFlow;
 use std::ptr::read_unaligned;
 
-use sqlparser::ast::Expr::{BinaryOp, CompoundIdentifier, Value};
+use sqlparser::ast::Expr::{BinaryOp, CompoundIdentifier, Nested, Value};
 use sqlparser::tokenizer::Span;
 use sqlparser::ast::{BinaryOperator, Expr, FunctionArg, FunctionArgExpr, Ident, Join, ObjectName, ObjectNamePart, TableFactor, TableFunctionArgs, TableWithJoins, VisitMut, visit_expressions, visit_expressions_mut};
 use sqlparser::ast::JoinOperator::{*};
@@ -42,6 +42,7 @@ impl Operation {
 pub struct OperationNode {
     valid: Option<Valid>,
     operation: Operation,
+    nested: bool,
     side: Option<Side>,
     children: Vec<OperationNode>,
 }
@@ -60,8 +61,12 @@ pub enum Side {
 }
 
 impl OperationNode {
-    pub fn from_expression(expression: &Expr, side: Option<Side>) -> Option<OperationNode> {
-        // TO-DO: Make the from_expression return a nested bool
+    pub fn from_expression(mut expression: &Expr, side: Option<Side>) -> Option<OperationNode> {
+        // Determine if the expression is nested, if so then re-bind expression parameter.
+        let mut nested = false;
+        if let Nested(nested_expression) = expression { nested = true; expression = nested_expression; }
+
+        // Find the operation variant if some, otherwise return from function as none.
         let operation = Operation::from_expression(&expression)?;
         
         // If the expression is a grouping operation, recursively collect
@@ -78,7 +83,7 @@ impl OperationNode {
 
         // Default returning valid as None (as it is unknown at this point).
         let valid = None;
-        Some(OperationNode {operation, side, children, valid})
+        Some(OperationNode {operation, nested, side, children, valid})
     }
 
     pub fn is_valid(&mut self, collected_aliases: &Vec<String>) {
