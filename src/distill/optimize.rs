@@ -16,27 +16,26 @@ pub enum Operation {
 
 impl Operation {
     pub fn from_expression(expression: &Expr) -> Option<Operation> {
-        
+
         // The most common expression will be a BinaryOp variant.
+        let mut operation: Option<Operation> = None;
         if let BinaryOp {op, ..} = expression {
 
             // Determine if the operator is true or group variant
             // based off of the various different operators.
-            match op {
+            operation = match op {
                 Eq | NotEq | Gt | Lt | GtEq | LtEq => { 
-                    return Some(Operation::TrueOperation(expression.clone()));
+                    Some(Operation::TrueOperation(expression.clone()))
                 },
                 op@ (And | Or) => {
-                    return Some(Operation::GroupOperation(op.clone()));
+                    Some(Operation::GroupOperation(op.clone()))
                 },
-                _ => { return None; }
+                _ => { None }
             }
-        
-        // Otherwise the expression isn't of any recognized operation.
-        } else {
-            return None;
         }
-    }
+
+        return operation;
+}
 }
 
 #[derive(Debug)]
