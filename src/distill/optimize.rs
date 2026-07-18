@@ -86,7 +86,7 @@ impl OperationNode {
         Some(OperationNode {operation, nested, side, children, valid})
     }
 
-    pub fn is_valid(&mut self, collected_aliases: &Vec<String>) {
+    pub fn validate(&mut self, collected_aliases: &Vec<String>) {
     
         // Determine if the operation is a valid optimization uniquely for True and Group variants.
         let mut valid: Valid = Valid::Invalid;
@@ -117,8 +117,8 @@ impl OperationNode {
 
             // Recursively validate the children until the end of the operation tree.
             let (Some(left), Some(right)) = (left_child, right_child) else { return (); };
-            if left.valid.is_none() {left.is_valid(collected_aliases);}
-            if right.valid.is_none() {right.is_valid(collected_aliases);}
+            if left.valid.is_none() {left.validate(collected_aliases);}
+            if right.valid.is_none() {right.validate(collected_aliases);}
             
             // Now that the children have been validated, do the same for this group operation node.
             let (Some(left_valid), Some(right_valid)) = (left.valid.as_ref(), right.valid.as_ref()) else { return (); };
@@ -155,7 +155,7 @@ pub fn optimize_where(selection: &mut Option<Expr>, collected_aliases: &Vec<Stri
     let mut remote_where: Option<Expr> = None;
     
     let mut root = OperationNode::from_expression(where_clause, None)?;
-    root.is_valid(collected_aliases);
+    root.validate(collected_aliases);
     dbg!(&root);
 
     remote_where
