@@ -1,151 +1,186 @@
-use std::ops::ControlFlow;
-use std::ptr::read_unaligned;
-
 use sqlparser::ast::Expr::{BinaryOp, CompoundIdentifier, Nested, Value};
-use sqlparser::tokenizer::Span;
-use sqlparser::ast::{BinaryOperator, Expr, FunctionArg, FunctionArgExpr, Ident, Join, ObjectName, ObjectNamePart, TableFactor, TableFunctionArgs, TableWithJoins, VisitMut, visit_expressions, visit_expressions_mut};
-use sqlparser::ast::JoinOperator::{*};
-use sqlparser::ast::JoinConstraint::On;
+use sqlparser::ast::{BinaryOperator, Expr, Join};
 use sqlparser::ast::BinaryOperator::{Gt, Lt, GtEq, LtEq, Eq, NotEq, And, Or};
 
 #[derive(Debug)]
-pub enum Operation {
+pub enum OperationType {
     TrueOperation(Expr),
-    GroupOperation(BinaryOperator),
+    GroupOperation{left: Expr, op: BinaryOperator, right: Expr},
 }
 
-impl Operation {
-    pub fn from_expression(expression: &Expr) -> Option<Operation> {
+impl OperationType {
+    pub fn from_expression(expression: &Expr) -> Option<OperationType> {
 
         // The most common expression will be a BinaryOp variant.
-        let mut operation: Option<Operation> = None;
-        if let BinaryOp {op, ..} = expression {
+        let mut operation: Option<OperationType> = None;
+        if let BinaryOp {left, op, right} = expression {
 
             // Determine if the operator is true or group variant
             // based off of the various different operators.
             operation = match op {
                 Eq | NotEq | Gt | Lt | GtEq | LtEq => { 
-                    Some(Operation::TrueOperation(expression.clone()))
+                    Some(OperationType::TrueOperation(expression.clone()))
                 },
                 op@ (And | Or) => {
-                    Some(Operation::GroupOperation(op.clone()))
+                    Some(OperationType::GroupOperation{left: *left.clone(), op: op.clone(), right: *right.clone()})
                 },
                 _ => { None }
             }
-        }
+        } // TO-DO: Add true expression for InList...
 
         return operation;
-}
+    }
 }
 
 #[derive(Debug)]
-pub struct OperationNode {
-    valid: Option<Valid>,
-    operation: Operation,
-    nested: bool,
-    side: Option<Side>,
-    children: Vec<OperationNode>,
+pub enum OperationNode {
+    TrueNode {
+        expression: Expr,
+        valid: Option<bool>,
+        nested: bool,
+    },
+    GroupNode {
+        op: BinaryOperator,
+        left: Box<OperationNode>,
+        right: Box<OperationNode>,
+        valid: Option<bool>,
+        split: Option<Split>,
+        nested: bool,
+    }
 }
 
-#[derive(Debug, PartialEq)]
-pub enum Valid {
-    Valid,
-    Split(Side),
-    Invalid,
+#[derive(Debug)]
+pub enum Split {
+    Side(Side),
+    Related,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub enum Side {
     Left,
     Right,
 }
 
 impl OperationNode {
-    pub fn from_expression(mut expression: &Expr, side: Option<Side>) -> Option<OperationNode> {
+    pub fn from_expression(mut expression: &Expr) -> Option<OperationNode> {
         // Determine if the expression is nested, if so then re-bind expression parameter.
         let mut nested = false;
         if let Nested(nested_expression) = expression { nested = true; expression = nested_expression; }
+        let valid = None; // (valid is unknown at this point).
 
-        // Find the operation variant if some, otherwise return from function as none.
-        let operation = Operation::from_expression(&expression)?;
+        // Find the operation type if some, otherwise return from function as none.
+        let operation_type = OperationType::from_expression(&expression)?;
+        match operation_type {
+            // If the expression is a true operation then return it as a node.
+            OperationType::TrueOperation(expression) => Some(OperationNode::TrueNode { expression, valid, nested}),
+
+            // Otherwise the expression is a grouping operation, so recursively
+            // collect children until the end of the operation tree.
+            OperationType::GroupOperation { left, op, right } => {
+
+                // Default returning group node's split as None (as it is unknown at this point).
+                let split: Option<Split> = None;
         
-        // If the expression is a grouping operation, recursively collect
-        // children until the end of the operation tree.
-        let mut children = vec![];
-        if let (Operation::GroupOperation(_), BinaryOp {left, right, ..}) = (&operation, expression) {
-            let left_child = OperationNode::from_expression(left, Some(Side::Left));
-            let right_child = OperationNode::from_expression(right, Some(Side::Right));
-            
-            // Only add the children if they're both nodes.
-            if let (Some(l), Some(r)) = (left_child, right_child) { children.push(l); children.push(r); }
-
+                // Create the left and right nodes recursively and return them as stored on the heap.
+                let left_node  = OperationNode::from_expression(&left)?;
+                let right_node = OperationNode::from_expression(&right)?;
+                Some(OperationNode::GroupNode { op, left: Box::new(left_node), right: Box::new(right_node), valid, split, nested})
+            },
         }
 
-        // Default returning valid as None (as it is unknown at this point).
-        let valid = None;
-        Some(OperationNode {operation, nested, side, children, valid})
     }
 
-    pub fn validate(&mut self, collected_aliases: &Vec<String>) {
-    
-        // Determine if the operation is a valid optimization uniquely for True and Group variants.
-        let mut valid: Valid = Valid::Invalid;
-        if let Operation::TrueOperation(expression) = &self.operation {
-            
-            if let BinaryOp { left, right, .. } = expression {
-                
-                // If this is a true operation (a non-grouping op) then determine
-                // if a compound identifier's alias is contained in the provided
-                // collected_aliases, meaning it is a potential optimization.
-                valid = match (&**left, &**right) {
-                    
-                    // Checking if the compound identifier is being operated
-                    // against a hardcoded value (ignored) and if the alias
-                    // is contained in our collected aliases.
-                    (CompoundIdentifier(c), Value(..)) |
-                    (Value(..), CompoundIdentifier(c)) => {if collected_aliases.contains(&c[0].to_string()) {Valid::Valid} else {Valid::Invalid}},
-                    _ => {Valid::Invalid},
-                };
-                
-            }
-        } else if let Operation::GroupOperation(op) = &self.operation {
-            
-            // Safely mutably iterate through the children to bind the left and right child.
-            let mut iter = self.children.iter_mut();
-            let left_child = iter.next();
-            let right_child = iter.next();
-
-            // Recursively validate the children until the end of the operation tree.
-            let (Some(left), Some(right)) = (left_child, right_child) else { return (); };
-            if left.valid.is_none() {left.validate(collected_aliases);}
-            if right.valid.is_none() {right.validate(collected_aliases);}
-            
-            // Now that the children have been validated, do the same for this group operation node.
-            let (Some(left_valid), Some(right_valid)) = (left.valid.as_ref(), right.valid.as_ref()) else { return (); };
-            if let BinaryOperator::And = op {
-
-                // An AND operator can be split if only one side is valid.
-                // TO-DO: Exhaust split variants.
-                valid = match (left_valid, right_valid) {
-                    (Valid::Valid, Valid::Valid) => Valid::Valid,
-                    (Valid::Valid, Valid::Invalid) => Valid::Split(Side::Left),
-                    (Valid::Invalid, Valid::Valid) => Valid::Split(Side::Right),
-                    _ => Valid::Invalid,
-                }
-
-            } else if let BinaryOperator::Or = op {
-
-                // An OR operator can only be valid if both sides are, anything else is invalid.
-                valid = match (left_valid, right_valid) {
-                    (Valid::Valid, Valid::Valid) => Valid::Valid,
-                    _ => Valid::Invalid,
-                }
-
-            }
-
-        }
+    pub fn validate(&mut self, collected_aliases: &Vec<String>) -> Result<bool, ()> {
         
-        self.valid = Some(valid);
+        match self {
+            // Determine if the operation is a valid optimization uniquely for True and Group variants.
+            // True variants are validated based on a relevant table operation with a hardcoded value.
+            OperationNode::TrueNode { expression, valid, ..} => {
+            
+                // The BinaryOp is the most common true expression to validate.
+                if let BinaryOp { left, right, .. } = expression {
+                    
+                    // If this is a true operation (a non-grouping op) then determine
+                    // if a compound identifier's alias is contained in the provided
+                    // collected_aliases, meaning it is a potential optimization.
+                    *valid = match (&**left, &**right) {
+                        
+                        // Checking if the compound identifier is being operated
+                        // against a hardcoded value (ignored) and if the alias
+                        // is contained in our collected aliases.
+                        (CompoundIdentifier(c), Value(..)) |
+                        (Value(..), CompoundIdentifier(c)) => {if collected_aliases.contains(&c[0].to_string()) {Some(true)} else {Some(false)}},
+                        _ => {Some(false)},
+                    };
+                    
+                // TO-DO: Return specific error type for this case (unknown true operation expression).
+                } else { return Err(()); }
+
+            },
+            
+            // Group variants are validated against the validation of their left and right child based on the grouping operator.
+            OperationNode::GroupNode { left, op, right, valid, split, ..} => {
+                
+                // Recursively validate the children until the end of the operation tree.
+                let  left_valid =  left.validate(collected_aliases)?;
+                let right_valid = right.validate(collected_aliases)?;
+
+                // Set the group node's split to related if either children are of split.
+                if left.is_split() || right.is_split() { *split = Some(Split::Related); }
+        
+                // Handle specific operators unqiquely, as they have different validation rules.
+                // An AND operator can be split if only one side is valid.
+                if let BinaryOperator::And = op {
+                    *valid = match (left_valid, right_valid) {
+                        
+                        // If either children are both valid or not, then return that.
+                        (true, true)   => Some(true),
+                        (false, false) => Some(false),
+
+                        // Or if either one child is invalid, return valid along with
+                        // mutating split for the side that is valid (binding tuple to children).
+                        children@ (true, false) |
+                        children@ (false, true) => {
+                            let valid_side = if children.0 { Side::Left } else { Side::Right };
+                            *split = Some(Split::Side(valid_side));
+
+                            Some(true)
+                        },
+                    }
+        
+                // An OR operator can only be valid if both sides are, anything else is invalid.
+                } else if let BinaryOperator::Or = op {
+                    *valid = match (left_valid, right_valid) {
+                        
+                        // If both children are valid, then return valid as long as
+                        // this node's split is of None (meaning it isn't related to a split).
+                        // Splitting further down the tree is considered poisonous for an OR.
+                        (true, true) => Some(split.is_none()),
+                        
+                        // Any other possibility is invalid because it would be poisonous.
+                        _ => Some(false),
+                    }
+        
+                // TO-DO: Return specific type error for this case (unknown group operator).
+                } else { return Err(()); }
+            },
+        }
+
+        // Finally return whether node is valid or not.
+        // TO-DO: Return specific error type for this case (unknown validation error).
+        if let Some(valid) = self.is_valid() { Ok(valid) } else { Err(()) }
+    }
+    
+    pub fn is_valid(&self) -> Option<bool> {
+        match self {
+            OperationNode::TrueNode  {valid, ..} => valid.clone(),
+            OperationNode::GroupNode {valid, ..} => valid.clone(),
+        }
+    }
+
+    pub fn is_split(&self) -> bool {
+        let OperationNode::GroupNode {split, ..} = self else { return false };
+        if split.is_some() { true } else { false }
     }
 }
 
@@ -154,8 +189,9 @@ pub fn optimize_where(selection: &mut Option<Expr>, collected_aliases: &Vec<Stri
     let mut where_clause = selection.as_mut()?;
     let mut remote_where: Option<Expr> = None;
     
-    let mut root = OperationNode::from_expression(where_clause, None)?;
-    root.validate(collected_aliases);
+    let mut root = OperationNode::from_expression(where_clause)?;
+    root.validate(collected_aliases).ok()?;
+
     dbg!(&root);
 
     remote_where
