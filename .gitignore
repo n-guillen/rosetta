@@ -22,3 +22,6 @@ target
 
 # Ignoring the sample SQL queries.
 *ignore*
+
+# Ignoring the remote tables (temporary, needs to be a config or env).
+remote_tables.rs
