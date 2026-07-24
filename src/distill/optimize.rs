@@ -32,7 +32,7 @@ impl OperationType {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum OperationNode {
     TrueNode {
         expression: Expr,
@@ -49,13 +49,13 @@ pub enum OperationNode {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Split {
     Side(Side),
     Related,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Side {
     Left,
     Right,
@@ -182,17 +182,90 @@ impl OperationNode {
         let OperationNode::GroupNode {split, ..} = self else { return false };
         if split.is_some() { true } else { false }
     }
+    
+    pub fn to_expr(&self) -> Option<Expr> {
+        match self {
+            
+            // A true node's expression is cloned and nested if necessary.
+            OperationNode::TrueNode { expression, nested, .. } => {
+                
+                // The expression is wrapped in a nested expression if indicated.
+                let expr = if *nested { Nested(Box::new(expression.clone())) } else { expression.clone() };
+                Some(expr)
+            },
+            
+            // A group node is turned into an expression by the operator with recursively turning the children into expressions.
+            OperationNode::GroupNode { op, left, right, nested, .. } => {
+                
+                // Turn the children into expressions using recursion.
+                let  left_expression =  left.to_expr()?;
+                let right_expression = right.to_expr()?;
+
+                // Construct the expression with the left and right childern already recursed, nest if indicated.
+                let mut expression = BinaryOp { left: Box::new(left_expression), op: op.clone(), right: Box::new(right_expression) };
+                if *nested { expression = Nested(Box::new(expression)); }
+
+                Some(expression)
+            },
+        }
+
+    }
+    
+    pub fn perform_split(&mut self, collection: &mut Vec<OperationNode>) {
+        
+        let OperationNode::GroupNode {left, right, split, ..} = self else {return};
+        
+        left.perform_split(collection);
+        right.perform_split(collection);
+        
+        if let Some(Split::Side(side)) = split {            
+            let (valid_node, invalid_node) = if let Side::Left = side 
+            { 
+                (*left.clone(), *right.clone()) 
+            } else {
+                (*right.clone(), *left.clone())
+            };
+            
+            collection.push(invalid_node);
+            *self = valid_node;
+        }
+    }
+
+    pub fn optimize(&mut self) -> Result<(Option<Expr>, Option<Expr>), ()> {
+
+        // TO-DO: Return specific type error for this case (root's valid is unknown).
+        let Some(root_valid) = self.is_valid() else { return Err(()); };
+
+        if root_valid {
+            let mut removed_nodes = vec![];
+            self.perform_split(&mut removed_nodes);
+            
+            if removed_nodes.len() > 1 {
+                let mut combined = removed_nodes.remove(0);
+                for node in removed_nodes {
+                    combined = OperationNode::GroupNode { op: BinaryOperator::And, left: Box::new(combined), right: Box::new(node), valid: Some(false), split: None, nested: true };
+                }
+                Ok((self.to_expr(), combined.to_expr()))
+            } else if removed_nodes.len() == 1 {
+                Ok((self.to_expr(), removed_nodes[0].to_expr()))
+            } else {
+                Ok((self.to_expr(), None))
+            }
+            
+        // TO-DO: Return specific type error for this case (invalid root).
+        } else { return Err(()); }
+    }
 }
 
 
 pub fn optimize_where(selection: &mut Option<Expr>, collected_aliases: &Vec<String>, joins: &mut Vec<Join>) -> Option<Expr> {
-    let mut where_clause = selection.as_mut()?;
-    let mut remote_where: Option<Expr> = None;
+    let where_clause = selection.as_ref()?;
     
     let mut root = OperationNode::from_expression(where_clause)?;
     root.validate(collected_aliases).ok()?;
 
-    dbg!(&root);
+    let (remote_where, local_where) = root.optimize().ok()?;
 
+    *selection = local_where;
     remote_where
 }
