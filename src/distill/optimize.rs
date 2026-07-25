@@ -230,7 +230,7 @@ impl OperationNode {
             // Determine the valid or invalid node based on the valid side.
             let (valid_node, invalid_node) = match side {
                 Side::Left  => ( *left.clone(), *right.clone()),
-                Side::Right => (*right.clone(), *right.clone()),
+                Side::Right => (*right.clone(),  *left.clone()),
             };
 
             // Collect the invalid side and mutate the self to be the valid side.
