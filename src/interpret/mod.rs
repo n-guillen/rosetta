@@ -81,7 +81,7 @@ pub fn interpret(input: &str) -> Option<String> {
                         remote_select.from.push(TableWithJoins{relation, joins});
                         remote_select.selection = selection;
 
-                        // TODO: Handle minimum projection, where clauses, subqueries, etc...
+                        // TODO: Handle minimum projection, subqueries, etc...
                         
                         // Purify the table's name with the remote query as arguement.
                         if let TableFactor::Table {name, args, alias, ..} = impurity.initial_table {

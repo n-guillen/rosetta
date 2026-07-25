@@ -108,6 +108,7 @@ impl OperationNode {
                         // Checking if the compound identifier is being operated
                         // against a hardcoded value (ignored) and if the alias
                         // is contained in our collected aliases.
+                        // TO-DO: Consider variables.
                         (CompoundIdentifier(c), Value(..)) |
                         (Value(..), CompoundIdentifier(c)) => {if collected_aliases.contains(&c[0].to_string()) {Some(true)} else {Some(false)}},
                         _ => {Some(false)},
@@ -279,14 +280,17 @@ impl OperationNode {
 }
 
 
-pub fn optimize_where(selection: &mut Option<Expr>, collected_aliases: &Vec<String>, joins: &mut Vec<Join>) -> Option<Expr> {
+pub fn optimize_where(selection: &mut Option<Expr>, collected_aliases: &Vec<String>, _joins: &mut Vec<Join>) -> Option<Expr> {
+    // Create an operation node tree from the where clause.
     let where_clause = selection.as_ref()?;
-    
     let mut root = OperationNode::from_expression(where_clause)?;
+    
+    // Validate the entire tree and optimize the remote and local where clause from it.
+    // TO-DO: Handle optimizing with join conditions.
     root.validate(collected_aliases).ok()?;
-
     let (remote_where, local_where) = root.optimize().ok()?;
 
+    // Mutate the original query's where clause to be the optimized local, then return the remote.
     *selection = local_where;
     remote_where
 }
