@@ -211,24 +211,37 @@ impl OperationNode {
 
     }
     
-    pub fn perform_split(&mut self, collection: &mut Vec<OperationNode>) {
+    pub fn split(&mut self, collection: &mut Vec<OperationNode>) -> Result<(), ()> {
         
-        let OperationNode::GroupNode {left, right, split, ..} = self else {return};
+        // Only perform splitting on group nodes, otherwise return error.
+        // TO-DO: Return specific error type for this case (cannot split on non-group node).
+        let OperationNode::GroupNode {left, right, split, ..} = self else {
+            return Err(());
+        };
         
-        left.perform_split(collection);
-        right.perform_split(collection);
+        // Recursively split on the left and right children.
+        // (ignoring the result as we don't want to stop recursion).
+        let _ =  left.split(collection);
+        let _ = right.split(collection);
         
+        // Perform the split if there is some valid side.
         if let Some(Split::Side(side)) = split {            
-            let (valid_node, invalid_node) = if let Side::Left = side 
-            { 
-                (*left.clone(), *right.clone()) 
-            } else {
-                (*right.clone(), *left.clone())
-            };
             
+            // Determine the valid or invalid node based on the valid side.
+            let (valid_node, invalid_node) = match side {
+                Side::Left  => ( *left.clone(), *right.clone()),
+                Side::Right => (*right.clone(), *right.clone()),
+            };
+
+            // Collect the invalid side and mutate the self to be the valid side.
             collection.push(invalid_node);
             *self = valid_node;
-        }
+            
+            Ok(())
+        
+        // TO-DO: Return specific error type for this case (cannot split on non-side split variant).
+        } else { Err(()) }
+    
     }
 
     pub fn optimize(&mut self) -> Result<(Option<Expr>, Option<Expr>), ()> {
@@ -238,7 +251,7 @@ impl OperationNode {
 
         if root_valid {
             let mut removed_nodes = vec![];
-            self.perform_split(&mut removed_nodes);
+            self.split(&mut removed_nodes);
             
             if removed_nodes.len() > 1 {
                 let mut combined = removed_nodes.remove(0);
