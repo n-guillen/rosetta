@@ -250,21 +250,29 @@ impl OperationNode {
         let Some(root_valid) = self.is_valid() else { return Err(()); };
 
         if root_valid {
-            let mut removed_nodes = vec![];
-            self.split(&mut removed_nodes);
+            // Collect any invalid nodes while splitting.
+            // (ignoring the result in favor of the vec's length).
+            let mut invalid_nodes = vec![];
+            let _ = self.split(&mut invalid_nodes);
             
-            if removed_nodes.len() > 1 {
-                let mut combined = removed_nodes.remove(0);
-                for node in removed_nodes {
-                    combined = OperationNode::GroupNode { op: BinaryOperator::And, left: Box::new(combined), right: Box::new(node), valid: Some(false), split: None, nested: true };
-                }
-                Ok((self.to_expr(), combined.to_expr()))
-            } else if removed_nodes.len() == 1 {
-                Ok((self.to_expr(), removed_nodes[0].to_expr()))
-            } else {
-                Ok((self.to_expr(), None))
-            }
+            // Create the local where clause depending on the count of split nodes.
+            let local_where = match invalid_nodes.len() {
+                0 => None,
+                1 => invalid_nodes[0].to_expr(),
+                
+                // If there are more than 1 then all of them must be grouped into a binary tree.
+                // The grouped binary tree will exclusively be the "AND" operator.
+                _ => {
+                    let mut combined = invalid_nodes.remove(0);
+                    for node in invalid_nodes {
+                        combined = OperationNode::GroupNode { op: BinaryOperator::And, left: Box::new(combined), right: Box::new(node), valid: Some(false), split: None, nested: true }
+                    }
+                    combined.to_expr()
+                },
+            };
             
+            Ok((self.to_expr(), local_where))
+        
         // TO-DO: Return specific type error for this case (invalid root).
         } else { return Err(()); }
     }
