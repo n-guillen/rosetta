@@ -6,19 +6,70 @@ There are a few core rules that are followed among many, specifically how Rosett
 - Locally accessed tables do not need to be optimized.
 - Remote accessed tables must use `OPENQUERY()`, not four part names.
 
-## Example
-The original SQL query that is a hybrid of both a local and remote table.
+## Examples
+### Remote tables using `OPENQUERY()`
+This input SQL query that is a hybrid of both a local and remote table.
 
 ```sql
 SELECT * FROM dbo.local AS l
 INNER JOIN [cloud].[catalog].dbo.remote AS r ON r.ID = l.ID
 ```
 
-Is transpiled into the following valid SQL query.
+Is transpiled into the following SQL query.
 
 ```sql
 SELECT * FROM dbo.local AS l
 INNER JOIN OPENQUERY([cloud], 'SELECT * FROM dbo.remote AS r') AS r ON r.ID = l.ID
+```
+
+### Where Optimizations
+This input SQL query performs a hybrid `WHERE` clause as it conditions both local and remote columns.
+
+```sql
+SELECT * FROM dbo.local AS l
+INNER JOIN [cloud].[catalog].dbo.remote AS r ON r.ID = l.ID
+WHERE l.ID = 123 AND r.Active = 1
+```
+
+Is transpiled into the following SQL query with the `WHERE` clause being split into their respective places.
+
+```sql
+SELECT * FROM dbo.local AS l
+INNER JOIN OPENQUERY([cloud], 'SELECT * FROM dbo.remote AS r WHERE r.Active = 1') AS r ON r.ID = l.ID
+WHERE l.ID = 123
+```
+
+### Linking related remote tables
+This input SQL query is a hybrid of many remote tables with a local table, all with their own unique aliases.
+
+```sql
+SELECT l.ID,
+       ra.Active,
+       rb.Type
+FROM dbo.local AS l
+INNER JOIN [cloud].[catalog].dbo.remote_a AS ra ON ra.ID = l.ID
+INNER JOIN [cloud].[catalog].dbo.remote_b AS rb ON rb.Type = ra.Type
+INNER JOIN [cloud].[catalog].dbo.remote_c AS rc ON rc.Some = rb.Other
+WHERE l.ID = 123 AND ra.Active = 1 AND rb.Type = 'Existing' AND rc.CreatedDate > '2003'
+```
+
+Is transpiled into the following SQL query with all of the related remote tables being linked into one `OPENQUERY()` with a shared alias (known as alias shadowing).
+
+```sql
+SELECT l.ID,
+       as__01.Active,
+       as__01.Type
+FROM dbo.local AS l
+INNER JOIN OPENQUERY([cloud], '
+  SELECT l.ID,
+         ra.Active,
+         rb.Type
+  FROM dbo.remote_a AS ra
+  INNER JOIN dbo.remote_b AS rb ON rb.Type = ra.Type
+  INNER JOIN dbo.remote_c AS rc ON rc.Some = rb.Other
+  WHERE ra.Active = 1 AND rb.Type = ''Existing'' AND rc.CreatedDate > ''2003''
+') AS as__01 ON as__01.ID = l.ID
+WHERE l.ID = 123
 ```
 
 ## Limitations
