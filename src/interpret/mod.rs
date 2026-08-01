@@ -12,7 +12,7 @@ pub mod remote_tables;
 use crate::interpret::modality::{Modality};
 use crate::distill::empty::{empty_select};
 use crate::distill::purify::{AliasShadow, Impurity, linking, to_openquery};
-use crate::distill::optimize::{optimize_where};
+use crate::distill::optimize::r#where::{optimize_where};
 
 // Chunks the input text and interprets per-chunk.
 pub fn chunk_and_interpret(input: String) -> String {
