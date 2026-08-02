@@ -12,18 +12,24 @@ use crate::interpret::modality::Modality;
 /// An impurity represents an initial table that needs to be purified
 /// along with any `JOIN`s to include with it. This serves as the basis
 /// to distilling a query by identifying what exactly needs to be purified.
-pub struct Impurity<'a> {
+pub struct Impurity {
     /// An initial table for the purification to happen.
-    ///
-    /// **Note:** This is a mutable reference `&mut` to the table
-    /// that will be purified, keep in mind the lifetime.
-    pub initial_table: &'a mut TableFactor,
+    pub initial_table: InitialTable,
     
     /// The indices of `JOIN`s to be included in the purification.
     pub join_indices: Vec<usize>,
 }
 
-impl<'a> Impurity<'a> {
+#[derive(Debug)]
+/// The initial table either originates from the `FROM` of a query or a `JOIN`.
+pub enum InitialTable {
+    /// Originates from the `FROM`.
+    From,
+    /// Originates from a `JOIN` with the specific indice.
+    Join(usize),
+}
+
+impl Impurity {
     /// Passes through a select's `FROM` and returns an optional `Impurity`.
     pub fn from_passthrough(from: &mut TableWithJoins) -> Option<Impurity> {
 
@@ -42,28 +48,31 @@ impl<'a> Impurity<'a> {
             if matches!(join_modality, Modality::Remote) { join_indices.push(i); }
         }
         
-        // Create a mutable reference to the initial table.
         // If the include_relation is true, then the initial table belongs to the from's relation.
-        let initial_table: Option<&mut TableFactor> = if include_relation {
-            Some(&mut from.relation)
+        let initial_table: Option<InitialTable> = if include_relation {
+            Some(InitialTable::From)
             
         // Else include_relation is false and join_indices is populated,
         // meaning the initial table belongs to a join's relation.
         } else if join_indices.len() > 0 {
             // Remove join from join_indices as it will be the main relation.
             let first_index = join_indices.remove(0);
-            Some(&mut from.joins[first_index].relation)
+            Some(InitialTable::Join(first_index))
         
         // Otherwise there is no initial table.
-        } else {
-            None
-        };
+        } else { None };
 
         // Return the impurity if found, or None.
-        if let Some(initial_table) = initial_table {
-            Some(Impurity {initial_table, join_indices})
-        } else {
-            None
+        let Some(initial_table) = initial_table else { return None };
+        Some(Impurity {initial_table, join_indices})
+    }
+
+    /// Returns a mutable reference to the impurity's initial table with the provided `FROM`.
+    //  TO-DO: The join indice is technically unsafe, consider Result<T, E> or Option<T> return type.
+    pub fn initial_table_mut_ref<'a>(&self, from: &'a mut TableWithJoins) -> &'a mut TableFactor {
+        match self.initial_table {
+            InitialTable::From => &mut from.relation,
+            InitialTable::Join(i) => &mut from.joins[i].relation,
         }
     }
 }

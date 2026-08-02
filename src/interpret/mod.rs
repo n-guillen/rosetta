@@ -72,20 +72,23 @@ pub fn interpret(input: &str) -> Option<String> {
                     let from_reference = &select_reference.from[i];
     
                     if let Some(mut impurity) = Impurity::from_passthrough(from) {
-                        let mut remote_select = empty_select();
-                        
-                        let relation = impurity.initial_table.clone();
-                        let (mut joins, collected_aliases) = linking(from_reference, &relation, &mut impurity.join_indices);
-                        let selection = optimize_where(&mut select.selection, &collected_aliases, &mut joins);
-
-                        remote_select.from.push(TableWithJoins{relation, joins});
-                        remote_select.selection = selection;
-
                         // TODO: Handle minimum projection, subqueries, etc...
+                        // Creating an empty select for the purified remote query.
+                        let mut remote_select = empty_select();
+                        let relation = impurity.initial_table_mut_ref(from).clone();
                         
-                        // Purify the table's name with the remote query as arguement.
-                        if let TableFactor::Table {name, args, alias, ..} = impurity.initial_table {
-                            to_openquery(name, args, remote_select.to_string()).unwrap();
+                        // Perform linking to identify remote joins to be included and cleaned up from original query (removed).
+                        let (mut joins, collected_aliases) = linking(from_reference, &relation, &mut impurity.join_indices);
+                        for join_index in impurity.join_indices.iter().rev() { from.joins.remove(*join_index); }
+                        
+                        // Perform where optimizations to apply to the remote query and then clean up the original.
+                        let selection = optimize_where(&mut select.selection, &collected_aliases, &mut joins);
+                        remote_select.selection = selection;
+                        
+                        // Purify the initial table after pushing the relation & joins into the remote query.
+                        remote_select.from.push(TableWithJoins{relation, joins});
+                        if let TableFactor::Table {name, args, alias, ..} = impurity.initial_table_mut_ref(from) {
+                            let _ = to_openquery(name, args, remote_select.to_string());
     
                             // If more than one alias was collected, push an alias shadow
                             // and modify the initial table's alias.
@@ -96,11 +99,6 @@ pub fn interpret(input: &str) -> Option<String> {
                                 alias_shadows.push(alias_shadow);
                             }
                         }
-                        
-                        // Clean up the impure joins.
-                        for join_index in impurity.join_indices.iter().rev() {
-                            from.joins.remove(*join_index);
-                        }
 
                     }
                 }
@@ -110,7 +108,7 @@ pub fn interpret(input: &str) -> Option<String> {
                     shadow.apply_to(select);
                 }
             
-            purify_index += 1;
+                purify_index += 1;
             }
 
         }
