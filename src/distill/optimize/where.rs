@@ -280,7 +280,7 @@ impl OperationNode {
 }
 
 
-pub fn optimize_where(selection: &mut Option<Expr>, collected_aliases: &Vec<String>, _joins: &mut Vec<Join>) -> Option<Expr> {
+pub fn optimize_where(selection: &Option<Expr>, collected_aliases: &Vec<String>, _joins: &mut Vec<Join>) -> Option<(Option<Expr>, Option<Expr>)> {
     // Create an operation node tree from the where clause.
     let where_clause = selection.as_ref()?;
     let mut root = OperationNode::from_expression(where_clause)?;
@@ -290,7 +290,6 @@ pub fn optimize_where(selection: &mut Option<Expr>, collected_aliases: &Vec<Stri
     root.validate(collected_aliases).ok()?;
     let (remote_where, local_where) = root.optimize().ok()?;
 
-    // Mutate the original query's where clause to be the optimized local, then return the remote.
-    *selection = local_where;
-    remote_where
+    // Return the remote and local where clauses after optimized.
+    Some((remote_where, local_where))
 }

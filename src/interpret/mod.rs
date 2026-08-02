@@ -81,9 +81,11 @@ pub fn interpret(input: &str) -> Option<String> {
                         let (mut joins, collected_aliases) = linking(from_reference, &relation, &mut impurity.join_indices);
                         for join_index in impurity.join_indices.iter().rev() { from.joins.remove(*join_index); }
                         
-                        // Perform where optimizations to apply to the remote query and then clean up the original.
-                        let selection = optimize_where(&mut select.selection, &collected_aliases, &mut joins);
-                        remote_select.selection = selection;
+                        // Apply where optimizations to remote query and clean up the original if applicable.
+                        if let Some((remote_selection, local_selection)) = optimize_where(&select.selection, &collected_aliases, &mut joins) {
+                            remote_select.selection = remote_selection;
+                            select.selection        =  local_selection;
+                        }
                         
                         // Purify the initial table after pushing the relation & joins into the remote query.
                         remote_select.from.push(TableWithJoins{relation, joins});
