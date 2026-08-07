@@ -31,7 +31,7 @@ pub enum InitialTable {
 
 impl Impurity {
     /// Passes through a select's `FROM` and returns an optional `Impurity`.
-    pub fn from_passthrough(from: &mut TableWithJoins) -> Option<Impurity> {
+    pub fn from_passthrough(from: &TableWithJoins) -> Option<Impurity> {
 
         // Determine if we include the from relation or not 
         let from_modality = Modality::from_table(&from.relation);
