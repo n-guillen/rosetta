@@ -1,4 +1,4 @@
-use sqlparser::ast::{Statement, visit_relations};
+use sqlparser::ast::{Visit, visit_relations};
 use std::ops::ControlFlow;
 
 use crate::interpret::remote_tables::REMOTE_TABLES;
@@ -13,7 +13,10 @@ pub enum Modality {
 
 impl Modality {
 
-    pub fn from_query(query: &Vec<Statement>) -> Modality {
+    pub fn from_query<V>(query: &V) -> Modality 
+    where
+        V: Visit
+    {
         let mut all_tables = vec![];
         let _ = visit_relations(query, |table| {
             // Find the table's actual name (excludes multi-identifiers).
