@@ -1,9 +1,7 @@
 use std::ops::ControlFlow;
 
-use sqlparser::ast::Expr::{BinaryOp, CompoundIdentifier};
-use sqlparser::ast::{Join, TableFactor, TableWithJoins, VisitMut, visit_expressions, visit_expressions_mut};
-use sqlparser::ast::JoinOperator::{*};
-use sqlparser::ast::JoinConstraint::On;
+use sqlparser::ast::Expr::CompoundIdentifier;
+use sqlparser::ast::{VisitMut, visit_expressions_mut};
 
 /// An alias shadow contains a shared index for a group of alises to be shadowed under.
 pub struct AliasShadow {

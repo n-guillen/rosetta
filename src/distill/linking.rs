@@ -1,7 +1,7 @@
 use std::ops::ControlFlow;
 
 use sqlparser::ast::Expr::{BinaryOp, CompoundIdentifier};
-use sqlparser::ast::{Join, TableFactor, TableWithJoins, VisitMut, visit_expressions, visit_expressions_mut};
+use sqlparser::ast::{Join, TableFactor, TableWithJoins, visit_expressions};
 use sqlparser::ast::JoinOperator::{*};
 use sqlparser::ast::JoinConstraint::On;
 
