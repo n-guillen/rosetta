@@ -1,3 +1,10 @@
+/* Defining modules */
+pub mod modality;
+pub mod remote_tables;
+pub mod query;
+pub mod variety;
+
+/* Use statements */
 use sqlparser::parser::Parser;
 use sqlparser::dialect::GenericDialect;
 use sqlparser::ast::Expr::CompoundIdentifier;
@@ -5,16 +12,16 @@ use sqlparser::ast::SelectItem::{self, QualifiedWildcard, UnnamedExpr, Wildcard}
 use sqlparser::ast::SetExpr::Select;
 use sqlparser::ast::Statement::{self, Query};
 use sqlparser::ast::{TableFactor, TableWithJoins};
-
-pub mod modality;
-pub mod remote_tables;
-
 use crate::interpret::modality::{Modality};
 use crate::distill::empty::{empty_select};
 use crate::distill::purify::{AliasShadow, Impurity, linking, to_openquery};
 use crate::distill::optimize::r#where::{optimize_where};
 
-// Chunks the input text and interprets per-chunk.
+/* Interpration entrypoint
+ *
+ * This serves as the entrypoint for interpretting and distilling the SQL query. */
+
+/// Chunks the input text and interprets per-chunk.
 pub fn chunk_and_interpret(input: String) -> String {
     
     // Delimiting by semi-colons (prerequisite).
@@ -35,7 +42,8 @@ pub fn chunk_and_interpret(input: String) -> String {
     interpreted_chunks.join("\n\n")
 }
 
-// Main interpreting functionality.
+/// Returns the successfully distilled SQL query, or `None` if failed.
+//  TO-DO: This needs to return Result<T, E> with error types.
 pub fn interpret(input: &str) -> Option<String> {
     // Create an AST for the original input
     let mut original_ast = Parser::parse_sql(&GenericDialect {}, input).ok()?;
