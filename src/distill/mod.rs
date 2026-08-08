@@ -16,7 +16,7 @@ use crate::distill::helpers::{empty_select, to_openquery};
 use crate::distill::linking::{linking};
 use crate::distill::alias_shadow::{AliasShadow};
 use crate::distill::optimize::r#where::{optimize_where};
-use crate::interpret::{is_multi_select, uses_complete_aliases, uses_wildcard_projection};
+use crate::interpret::helpers::{is_multi_select, uses_complete_aliases, uses_wildcard_projection};
 
 /* Distilling entrypoint
  *
