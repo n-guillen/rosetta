@@ -8,8 +8,10 @@ use sqlparser::ast::{TableFactor, TableWithJoins};
 
 pub mod modality;
 pub mod remote_tables;
+pub mod variety;
 
 use crate::interpret::modality::{Modality};
+use crate::interpret::variety::Variety;
 use crate::distill::empty::{empty_select};
 use crate::distill::purify::{AliasShadow, Impurity, linking, to_openquery};
 use crate::distill::optimize::r#where::{optimize_where};
