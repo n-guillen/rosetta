@@ -49,14 +49,11 @@ pub fn interpret(input: &str) -> Option<String> {
         return None;
     }
 
-    // Determine if the query is a multi-select or not.
-    let multi_select      = is_multi_select(&original_ast[0]);          dbg!(multi_select);
-    let uses_aliases      = uses_complete_aliases(&original_ast[0]);    dbg!(uses_aliases);
-    let projects_wildcard = uses_wildcard_projection(&original_ast[0]); dbg!(projects_wildcard);
-
-    // If the query isn't using complete aliases or it is using a wildcard (*)
-    // while being multi-select, we can't guarentee saftey and have to return.
-    if (!uses_aliases | projects_wildcard) && multi_select { return None; }
+    // If the query isn't using complete aliases while being
+    // multi-select we can't guarentee safety and have to return.
+    let multi_select      = is_multi_select(&original_ast[0]);
+    let uses_aliases      = uses_complete_aliases(&original_ast[0]);
+    if !uses_aliases && multi_select { return None; }
     
     // Begin purifying the query until it is completely distilled.
     if let Query(query) = &mut original_ast[0] {
@@ -80,23 +77,29 @@ pub fn interpret(input: &str) -> Option<String> {
                         let relation = impurity.initial_table_mut_ref(from).clone();
                         
                         // Perform linking to identify remote joins to be included and cleaned up from original query (removed).
-                        let (mut joins, collected_aliases) = linking(from_reference, &relation, &mut impurity.join_indices);
+                        let (mut joins, select_variety) = linking(from_reference, &relation, &mut impurity.join_indices);
+                        dbg!(&select_variety);
                         for join_index in impurity.join_indices.iter().rev() { from.joins.remove(*join_index); }
                         
                         // Apply where optimizations to remote query and clean up the original if applicable.
-                        if let Some((remote_selection, local_selection)) = optimize_where(&select.selection, &collected_aliases, &mut joins) {
+                        if let Some((remote_selection, local_selection)) = optimize_where(&select.selection, &select_variety, &mut joins) {
                             remote_select.selection = remote_selection;
                             select.selection        =  local_selection;
                         }
                         
-                        // Purify the initial table after pushing the relation & joins into the remote query.
+                        // Push the remote query's from & join.
                         remote_select.from.push(TableWithJoins{relation, joins});
+                        
+                        // Apply projection optimization to remote query.
+                        
+
+                        //
                         if let TableFactor::Table {name, args, alias, ..} = impurity.initial_table_mut_ref(from) {
                             let _ = to_openquery(name, args, remote_select.to_string());
     
-                            // If more than one alias was collected, push an alias shadow
-                            // and modify the initial table's alias.
-                            if collected_aliases.len() > 1 {
+                            // If multiple-project variety then push an alias shadow and modify the initial table's alias.
+                            // TO-DO: Actually use the project variety.
+                            if let Variety::Multiple(collected_aliases) = select_variety {
                                 let alias_shadow = AliasShadow::from_index(purify_index, collected_aliases);
                                 if let Some(a) = alias { a.name.value = alias_shadow.index.clone(); }
 

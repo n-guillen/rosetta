@@ -7,6 +7,7 @@ use sqlparser::ast::JoinOperator::{*};
 use sqlparser::ast::JoinConstraint::On;
 
 use crate::interpret::modality::Modality;
+use crate::interpret::variety::Variety;
 
 #[derive(Debug)]
 /// An impurity represents an initial table that needs to be purified
@@ -78,23 +79,30 @@ impl Impurity {
 }
 
 /// Linking will retain the join indices that properly join onto each other,
-/// returning a `Vec` of the cloned joins retained and all the table aliases used.
+/// returning a `Vec` of the cloned joins retained along with the select variety.
 ///
 /// Any join that does not properly join onto another be removed from the
 /// `join_indices` and ultimately stay in the original query to be picked
 /// up by the next impurity passthrough. 
-pub fn linking(from: &TableWithJoins, initial_table: &TableFactor, join_indices: &mut Vec<usize>) -> (Vec<Join>, Vec<String>) {
+//  TO-DO: Consider returning Result<T, E> for specific errors.
+pub fn linking(from: &TableWithJoins, initial_table: &TableFactor, join_indices: &mut Vec<usize>) -> (Vec<Join>, Variety<Option<String>, String>) {
 
     // The list of cloned linked joins and alises to populate and return.
     let mut linked_joins: Vec<Join> = vec![];
     let mut collected_aliases: Vec<String> = vec![];
     
     // Push the initial table's alias as the first one.
-    if let TableFactor::Table {alias, ..} = initial_table {
+    let initial_alias = if let TableFactor::Table {alias, ..} = &initial_table {
         if let Some(a) = alias {
-            collected_aliases.push(a.name.to_string());
-        }
-    }
+            let alias_string = &a.name.value;
+            
+            // Push the initial alias into the collected aliases for linking on joins.
+            // Then assign the value of this as the initial alias string.
+            collected_aliases.push(alias_string.clone());
+            Some(alias_string.clone())
+
+        } else { None }
+    } else { None };
 
     // Begin retaining the join indices that fit the linking conditions.    
     join_indices.retain(|i| {
@@ -154,7 +162,16 @@ pub fn linking(from: &TableWithJoins, initial_table: &TableFactor, join_indices:
         contained_in_collected // Retain the linked indice based on our condition.
     });
     
-    (linked_joins, collected_aliases) // Return the collected clones of the joins.
+    // Determine the select variety based on collected joins.
+    let select_variety = match collected_aliases.len() {
+        
+        // If there is between nothing and one alias, it is the initial singluar table.
+        // Otherwise anything else means mulitple tables.
+        0..=1 => Variety::Single(initial_alias),
+        _    => Variety::Multiple(collected_aliases),
+    };
+
+    (linked_joins, select_variety)
 }
 
 /// An alias shadow contains a shared index for a group of alises to be shadowed under.

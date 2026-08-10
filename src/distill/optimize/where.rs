@@ -1,6 +1,7 @@
 use sqlparser::ast::Expr::{BinaryOp, CompoundIdentifier, Nested, Value};
 use sqlparser::ast::{BinaryOperator, Expr, Join};
 use sqlparser::ast::BinaryOperator::{Gt, Lt, GtEq, LtEq, Eq, NotEq, And, Or};
+use crate::interpret::variety::Variety;
 
 #[derive(Debug)]
 pub enum OperationType {
@@ -90,13 +91,13 @@ impl OperationNode {
 
     }
 
-    pub fn validate(&mut self, collected_aliases: &Vec<String>) -> Result<bool, ()> {
+    pub fn validate(&mut self, select_variety: &Variety<Option<String>, String>) -> Result<bool, ()> {
         
         match self {
             // Determine if the operation is a valid optimization uniquely for True and Group variants.
             // True variants are validated based on a relevant table operation with a hardcoded value.
             OperationNode::TrueNode { expression, valid, ..} => {
-            
+                
                 // The BinaryOp is the most common true expression to validate.
                 if let BinaryOp { left, right, .. } = expression {
                     
@@ -108,9 +109,24 @@ impl OperationNode {
                         // Checking if the compound identifier is being operated
                         // against a hardcoded value (ignored) and if the alias
                         // is contained in our collected aliases.
-                        // TO-DO: Consider variables.
+
+                        // TO-DO: Handle single identifiers, only compound identifiers will be optimized (not efficient).
                         (CompoundIdentifier(c), Value(..)) |
-                        (Value(..), CompoundIdentifier(c)) => {if collected_aliases.contains(&c[0].to_string()) {Some(true)} else {Some(false)}},
+                        (Value(..), CompoundIdentifier(c)) => {
+                            
+                            // Determine if the compound identifier matches the alias of the table(s).
+                            let identifer = &c[0].to_string();
+                            match select_variety {
+                                Variety::Single(Some(alias)) => {
+                                    Some(identifer == alias)
+                                },
+                                Variety::Multiple(collected_aliases) => {
+                                    Some(collected_aliases.contains(&c[0].to_string()))
+                                },
+                                _ => Some(false),
+                            }
+
+                        },
                         _ => {Some(false)},
                     };
                     
@@ -123,8 +139,8 @@ impl OperationNode {
             OperationNode::GroupNode { left, op, right, valid, split, ..} => {
                 
                 // Recursively validate the children until the end of the operation tree.
-                let  left_valid =  left.validate(collected_aliases)?;
-                let right_valid = right.validate(collected_aliases)?;
+                let  left_valid =  left.validate(select_variety)?;
+                let right_valid = right.validate(select_variety)?;
 
                 // Set the group node's split to related if either children are of split.
                 if left.is_split() || right.is_split() { *split = Some(Split::Related); }
@@ -280,14 +296,14 @@ impl OperationNode {
 }
 
 
-pub fn optimize_where(selection: &Option<Expr>, collected_aliases: &Vec<String>, _joins: &mut Vec<Join>) -> Option<(Option<Expr>, Option<Expr>)> {
+pub fn optimize_where(selection: &Option<Expr>, select_variety: &Variety<Option<String>, String>, _joins: &mut Vec<Join>) -> Option<(Option<Expr>, Option<Expr>)> {
     // Create an operation node tree from the where clause.
     let where_clause = selection.as_ref()?;
     let mut root = OperationNode::from_expression(where_clause)?;
     
     // Validate the entire tree and optimize the remote and local where clause from it.
     // TO-DO: Handle optimizing with join conditions.
-    root.validate(collected_aliases).ok()?;
+    root.validate(select_variety).ok()?;
     let (remote_where, local_where) = root.optimize().ok()?;
 
     // Return the remote and local where clauses after optimized.
