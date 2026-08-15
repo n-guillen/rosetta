@@ -1,7 +1,5 @@
 use sqlparser::parser::Parser;
 use sqlparser::dialect::GenericDialect;
-use sqlparser::ast::Expr::CompoundIdentifier;
-use sqlparser::ast::SelectItem::{self, QualifiedWildcard, UnnamedExpr, Wildcard};
 use sqlparser::ast::SetExpr::Select;
 use sqlparser::ast::Statement::{self, Query};
 use sqlparser::ast::{TableFactor, TableWithJoins};
@@ -10,6 +8,7 @@ pub mod modality;
 pub mod remote_tables;
 pub mod variety;
 
+use crate::distill::optimize::projection::optimize_projection;
 use crate::interpret::modality::{Modality};
 use crate::interpret::variety::Variety;
 use crate::distill::empty::{empty_select};
@@ -78,7 +77,6 @@ pub fn interpret(input: &str) -> Option<String> {
                         
                         // Perform linking to identify remote joins to be included and cleaned up from original query (removed).
                         let (mut joins, select_variety) = linking(from_reference, &relation, &mut impurity.join_indices);
-                        dbg!(&select_variety);
                         for join_index in impurity.join_indices.iter().rev() { from.joins.remove(*join_index); }
                         
                         // Apply where optimizations to remote query and clean up the original if applicable.
@@ -91,15 +89,21 @@ pub fn interpret(input: &str) -> Option<String> {
                         remote_select.from.push(TableWithJoins{relation, joins});
                         
                         // Apply projection optimization to remote query.
-                        
+                        let (projections, project_variety) = optimize_projection(
+                            &select_variety,
+                            &select.projection,
+                            from,
+                            &select.selection,
+                            &query.order_by
+                        ).ok()?;
+                        remote_select.projection = projections;
 
                         //
                         if let TableFactor::Table {name, args, alias, ..} = impurity.initial_table_mut_ref(from) {
                             let _ = to_openquery(name, args, remote_select.to_string());
     
                             // If multiple-project variety then push an alias shadow and modify the initial table's alias.
-                            // TO-DO: Actually use the project variety.
-                            if let Variety::Multiple(collected_aliases) = select_variety {
+                            if let Variety::Multiple(collected_aliases) = project_variety {
                                 let alias_shadow = AliasShadow::from_index(purify_index, collected_aliases);
                                 if let Some(a) = alias { a.name.value = alias_shadow.index.clone(); }
 
@@ -113,6 +117,7 @@ pub fn interpret(input: &str) -> Option<String> {
                 // Perform alias shadowing on the collected alises.
                 for shadow in alias_shadows.iter() {
                     shadow.apply_to(select);
+                    shadow.apply_to(&mut query.order_by);
                 }
             
                 purify_index += 1;
@@ -179,52 +184,11 @@ pub fn uses_complete_aliases(query: &Statement) -> bool {
     uses_complete_aliases
 }
 
-pub fn uses_wildcard_projection(query: &Statement) -> bool {
-    let mut projects_wildcard = false;
 
-    // Iterate through the projected columns
-    // and determine if a wildcard is being used.
-    if let Query(query) = query {
-        if let Select(select) = &*query.body {
-            for column in &select.projection {
-                if let Wildcard(..) | QualifiedWildcard(..) = column {
-                    projects_wildcard = true;        
-                }
-            }
-        }
-    }
-    
-    projects_wildcard
-}
 
 pub fn table_alias(table: &TableFactor) -> Option<String> {
     match table {
         TableFactor::Table {alias, ..} => Some(alias.clone()?.name.to_string()),
         _ => None,
     }
-}
-
-pub fn collect_projections(projections: &Vec<SelectItem>, target_alias: Option<String>, multi_select: bool) -> Vec<SelectItem> {
-    // Iterate through all of the projections in the original query
-    // and collect the ones who match the target alias.
-    let mut collected: Vec<SelectItem> = vec![];
-    for projection in projections {
-
-        // Handling compound identifiers (Ex. alias.column_name)
-        if let UnnamedExpr(CompoundIdentifier(compound_identifier)) = projection {
-            
-            // If the projection comes from the same alias as our table
-            // push it into the remote select.
-            if Some(compound_identifier[0].to_string()) == target_alias {
-                collected.push(projection.clone());
-            }
-        
-        // If the query isn't multi-select allow any identifier.
-        // (since technically this is the only table in the query.)
-        } else if !multi_select {
-            collected.push(projection.clone());
-        }
-    }
-    
-    collected
 }

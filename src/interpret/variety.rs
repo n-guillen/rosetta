@@ -1,5 +1,5 @@
 /// A variety represents whether something is a single type `T` or multiple type `Vec<U>`. 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Variety<T, U> {
     /// The single variant of type `T`.
     Single(T),
