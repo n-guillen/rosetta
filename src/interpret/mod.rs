@@ -70,7 +70,7 @@ pub fn interpret(input: &str) -> Option<String> {
                     let from_reference = &select_reference.from[i];
     
                     if let Some(mut impurity) = Impurity::from_passthrough(from) {
-                        // TODO: Handle minimum projection, subqueries, etc...
+                        // TODO: Handle subqueries, etc...
                         // Creating an empty select for the purified remote query.
                         let mut remote_select = empty_select();
                         let relation = impurity.initial_table_mut_ref(from).clone();
@@ -98,7 +98,7 @@ pub fn interpret(input: &str) -> Option<String> {
                         ).ok()?;
                         remote_select.projection = projections;
 
-                        //
+                        // Purify the initial table with the remote query.
                         if let TableFactor::Table {name, args, alias, ..} = impurity.initial_table_mut_ref(from) {
                             let _ = to_openquery(name, args, remote_select.to_string());
     
