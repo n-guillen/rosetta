@@ -22,6 +22,19 @@ SELECT * FROM dbo.local AS l
 INNER JOIN OPENQUERY([cloud], 'SELECT * FROM dbo.remote AS r') AS r ON r.ID = l.ID
 ```
 
+### Projection Optimizations
+This input SQL query projects both individual columns and a wildcard.
+
+```sql
+SELECT r.ID, r.Active, * FROM dbo.remote AS r
+```
+
+Is transpiled into the following SQL query with only the wildcard being used (known as maximum projection).
+
+```sql
+SELECT r.ID, r.Active, * FROM OPENQUERY([cloud], 'SELECT * FROM dbo.remote AS r') AS r
+```
+
 ### Where Optimizations
 This input SQL query performs a hybrid `WHERE` clause as it conditions both local and remote columns.
 
