@@ -9,7 +9,5 @@ fn main() {
     file.read_to_string(&mut contents).expect("Unable to read from file.");
 
     let interpreted = chunk_and_interpret(contents);
-    println!("");
-    println!("{}", interpreted);
-    println!("");
+    println!("\n{}\n", interpreted);
 }
