@@ -1,3 +1,5 @@
+<p align="center"><img width="125" alt="Rosetta Logo" src="https://github.com/user-attachments/assets/6bee738b-6ca3-4d08-8b1e-fef19550f1a8" /></p>
+
 # Rosetta Transpiler
 Rosetta is a T-SQL transpiler for optimizing MSSQL linked server queries to use `OPENQUERY()` following a strict set of rules and recognized notations for local, remote, and hybrid data. This transpiler is dedicated to query safety and maximum performance.
 
